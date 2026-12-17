@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.2.0';
+const APP_VERSION = '0.3.0';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -82,7 +82,6 @@ const ARTEN = {
   rep: { name: 'Reparatur', flow: { pass: 'Device_seen_working', fail: 'Device_seen_defective' } }
 };
 const PROD_REASONS = ['Keine Produktion am Einsatztag', 'Produktionsmaterial fehlte', 'Kunde wollte nicht warten', 'Sonstiges'];
-const CONFIRM = 'Ich bestätige die in diesem Bericht aufgeführten Arbeiten und Zeiten sowie den beschriebenen Zustand der Geräte bei Übergabe.';
 
 /* ------------------------------------------------------------ Zustand */
 let cases = [];
@@ -158,9 +157,18 @@ function workMs(c) {
   const b = tv(c.times.beginn), e = tv(c.times.ende); if (!b || !e) return null;
   return e - b - (c.times.pausen || []).reduce((s, x) => s + (x.ende ? x.ende - x.start : 0), 0);
 }
+function kundeOf() { return ($('#nc-kunde')?.value || '').trim(); }
+function loadIntervals(kunde) { let all = {}; try { all = JSON.parse(localStorage.getItem('sn-intervals') || '{}'); } catch { } return clone(all[(kunde || '').toLowerCase()] || { def: CHECKLIST.interval || 12, byFam: {} }); }
+function saveIntervals(c) { if (!c.kunde) return; let all = {}; try { all = JSON.parse(localStorage.getItem('sn-intervals') || '{}'); } catch { } all[c.kunde.toLowerCase()] = c.intervals; localStorage.setItem('sn-intervals', JSON.stringify(all)); }
+const famInterval = (c, fam) => c.intervals?.byFam?.[fam] ?? c.intervals?.def ?? 12;
+const intervalFor = (c, d) => d.interval ?? famInterval(c, d.fam);
+const lastDone = d => Math.max(0, ...Object.values(d.ans).map(a => a.doneAt || 0));
+function nextDue(c, d) { const b = new Date(lastDone(d) || c.createdAt); b.setDate(1); b.setMonth(b.getMonth() + intervalFor(c, d)); return `${pad(b.getMonth() + 1)}/${b.getFullYear()}`; }
+const IV_OPTS = [1, 3, 6, 12, 18, 24, 36];
+const ivSelect = (key, val, locked, inherit) => `<select class="inp" style="min-height:44px;width:auto" data-iv="${key}" ${locked ? 'disabled' : ''}>${inherit ? `<option value="" ${val == null ? 'selected' : ''}>${inherit}</option>` : ''}${IV_OPTS.map(m => `<option value="${m}" ${val === m ? 'selected' : ''}>${m} Monat${m === 1 ? '' : 'e'}</option>`).join('')}</select>`;
 const zustandOk = z => (z?.photos || []).length > 0 || (z?.noPhoto?.on && (z.noPhoto.reason || '').trim());
 function stage(c) {
-  if (c.sign?.at) return 4;
+  if (c.closed?.at) return 4;
   if (c.ue?.doneAt) return 3;
   if (c.devices.length && c.devices.every(d => devDone(c, d)) && zustandOk(c.zustand.nachher)) return 2;
   return 1;
@@ -233,6 +241,7 @@ function ctxObj(ctx) {
   if (ctx === 'vorher') return c.zustand.vorher;
   if (ctx === 'nachher') return c.zustand.nachher;
   if (ctx === 'ans') return stepAns();
+  if (ctx === 'dev') return curDev();
   return null;
 }
 
@@ -243,7 +252,7 @@ const V = {};
 V.home = () => {
   const list = [...cases].sort((a, b) => b.createdAt - a.createdAt).map(c => {
     if (c.v !== 2) return `<div class="card case"><div class="main"><b>${esc(c.kunde)}</b><div class="small muted">Testeinsatz aus Version 0.1 – nicht mehr bearbeitbar</div></div><button class="btn sec small" data-act="delOld" data-id="${c.id}">Löschen</button></div>`;
-    const st = c.sign?.at ? '<span class="badge b-ok">Abgeschlossen</span>' : '<span class="badge b-run">In Arbeit</span>';
+    const st = c.closed?.at ? '<span class="badge b-ok">Abgeschlossen</span>' : '<span class="badge b-run">In Arbeit</span>';
     const done = c.devices.filter(d => devDone(c, d)).length;
     return `<div class="card case" data-act="open" data-id="${c.id}"><div class="main"><b>${esc(c.kunde)}</b><div class="small muted">${esc(c.parent || 'ohne Parent-Case')} · ${ARTEN[c.art].name} · ${fmtD(c.createdAt)} · ${done}/${c.devices.length} Geräte</div></div>${st}</div>`;
   }).join('');
@@ -277,12 +286,12 @@ V.newcase = () => topbar('Neuer Einsatz', 'home') + `<main class="wrap">
 function timeTile(c, key, label) {
   const t = c.times[key];
   const btnLbl = { ankunft: 'Angekommen', beginn: 'Arbeit beginnen', ende: 'Arbeit beenden' }[key];
-  const can = !c.sign?.at && (key !== 'beginn' || c.times.ankunft) && (key !== 'ende' || stage(c) >= 3);
-  return `<div class="time"><span class="k">${label}</span>${t ? `<span class="v">${fmtT(tv(t))}</span>${t.korr != null ? `<span class="c">korrigiert · erfasst ${fmtT(t.t)}</span>` : ''}${c.sign?.at ? '' : `<button class="btn ghost small" style="min-height:36px;justify-content:flex-start;padding:0" data-act="korr" data-k="${key}">korrigieren</button>`}`
+  const can = !c.closed?.at && (key !== 'beginn' || c.times.ankunft) && (key !== 'ende' || stage(c) >= 3);
+  return `<div class="time"><span class="k">${label}</span>${t ? `<span class="v">${fmtT(tv(t))}</span>${t.korr != null ? `<span class="c">korrigiert · erfasst ${fmtT(t.t)}</span>` : ''}${c.closed?.at ? '' : `<button class="btn ghost small" style="min-height:36px;justify-content:flex-start;padding:0" data-act="korr" data-k="${key}">korrigieren</button>`}`
     : `<button class="btn ${can ? 'pri' : ''}" ${can ? '' : 'disabled'} data-act="stamp" data-k="${key}">${btnLbl}</button>`}</div>`;
 }
 function zustandCard(c, which) {
-  const z = c.zustand[which]; const ok = zustandOk(z); const locked = !!c.sign?.at;
+  const z = c.zustand[which]; const ok = zustandOk(z); const locked = !!c.closed?.at;
   const title = which === 'vorher' ? 'Kundenzustand vorher' : 'Kundenzustand nachher';
   const sub = which === 'vorher' ? 'Verkabelung, Einstellungen, Produkt – so wie du es vorgefunden hast. Pro Linie reicht ein Foto.' : 'Derselbe Blick: alles wieder so wie vorgefunden.';
   return `<div class="card stack" ${ok ? '' : 'style="outline:2px solid var(--bad)"'}><div class="row"><h2 class="grow">${title}</h2>${ok ? `<span class="badge b-ok">✓ erledigt</span>` : '<span class="badge b-def">Pflicht</span>'}</div>
@@ -290,7 +299,7 @@ function zustandCard(c, which) {
 }
 
 V.case = () => {
-  const c = cur(); const sg = stage(c); const locked = !!c.sign?.at;
+  const c = cur(); const sg = stage(c); const locked = !!c.closed?.at;
   const pausen = c.times.pausen || []; const inPause = pausen.length && !pausen[pausen.length - 1].ende;
   const pauseMs = pausen.reduce((s, p) => s + (p.ende ? p.ende - p.start : 0), 0);
   const done = c.devices.filter(d => devDone(c, d)).length, n = c.devices.length;
@@ -327,7 +336,7 @@ V.case = () => {
       <div class="time"><span class="k">Pausen</span><span class="v">${pausen.length ? fmtDur(pauseMs) : '–'}</span>${c.times.beginn && !locked && !c.times.ende ? `<button class="btn ${inPause ? 'warn' : 'sec'}" data-act="pause">${inPause ? 'Pause beenden' : 'Pause starten'}</button>` : ''}</div>
       ${timeTile(c, 'ende', 'Arbeitsende')}</div></div>
     ${c.times.beginn ? zustandCard(c, 'vorher') : ''}
-    <div class="stages">${st(1, 'Geräte', `${done} / ${n} erledigt`)}${st(2, 'Übergabe-Check', sg >= 2 ? (c.ue?.doneAt ? 'erledigt' : 'jetzt dran') : 'nach allen Geräten')}${st(3, 'Unterschrift', sg >= 3 ? (c.sign?.at ? 'erledigt' : 'jetzt dran') : 'nach Übergabe')}</div>
+    <div class="stages">${st(1, 'Geräte', `${done} / ${n} erledigt`)}${st(2, 'Übergabe-Check', sg >= 2 ? (c.ue?.doneAt ? 'erledigt' : 'jetzt dran') : 'nach allen Geräten')}${st(3, 'Abschluss', sg >= 3 ? (c.closed?.at ? 'erledigt' : 'jetzt dran') : 'nach Übergabe')}</div>
     ${locked ? `<button class="btn ok big" data-act="go" data-view="done">Bericht &amp; CE-Übertragung</button>` : ''}
     <div class="card stack">
       <div class="row"><h2 class="grow">Geräte</h2>${locked ? '' : `<button class="btn sec small" data-act="addDev">+ Gerät</button>`}</div>
@@ -344,11 +353,16 @@ V.case = () => {
         <div class="grid2"><button class="btn sec" data-act="bulkLinie" ${ui.selected.size ? '' : 'disabled'}>Linie zuweisen</button><button class="btn ok" data-act="bulk" ${ui.selected.size ? '' : 'disabled'}>Alles OK für Auswahl</button></div></div>` : ''}
       <div id="devlist">${rows || '<div class="muted small">Keine Treffer.</div>'}</div>`}
     </div>
+    ${n ? (() => { const fams = [...new Set(c.devices.map(d => d.fam))];
+      return `<div class="card stack"><div class="row"><h2 class="grow">Nächste Kalibrierung</h2></div>
+      <div class="small muted">Steht bei jedem Gerät im Bericht. Wird für ${esc(c.kunde || 'diesen Kunden')} gemerkt.</div>
+      <div class="row wrap-r"><b class="grow">Standard</b>${ivSelect('def', c.intervals?.def ?? 12, locked)}</div>
+      ${c.art === 'wk' ? fams.map(f => `<div class="row wrap-r"><span class="grow">${esc(famObj(c, f)?.name || f)}</span>${ivSelect('fam:' + f, c.intervals?.byFam?.[f], locked, 'wie Standard')}</div>`).join('') : ''}</div>`; })() : ''}
     ${c.devices.length && c.devices.every(d => devDone(c, d)) ? zustandCard(c, 'nachher') : ''}
     ${locked ? '' : `<button class="btn ghost" style="color:var(--bad)" data-act="delCase">Einsatz löschen</button>`}
   </main>
   ${sg === 1 ? `<div class="bar"><div class="in"><span class="hint bad">${ICON.warn} ${nextHint}</span><button class="btn" disabled>${ICON.lock} Übergabe</button></div></div>`
-    : !locked ? `<div class="bar"><div class="in"><span class="hint ok">${ICON.check} Alle Geräte erledigt</span><button class="btn pri" data-act="${sg === 2 ? 'goUe' : 'goSign'}">${sg === 2 ? 'Zum Übergabe-Check' : 'Zur Unterschrift'}</button></div></div>` : ''}`;
+    : !locked ? `<div class="bar"><div class="in"><span class="hint ok">${ICON.check} Alle Geräte erledigt</span><button class="btn pri" data-act="${sg === 2 ? 'goUe' : 'goSign'}">${sg === 2 ? 'Zum Übergabe-Check' : 'Zum Abschluss'}</button></div></div>` : ''}`;
 };
 
 function chipsField(label, list, field, val, ctxAct) {
@@ -385,7 +399,7 @@ function ceCard(c, d, locked) {
 }
 
 V.device = () => {
-  const c = cur(), d = curDev(); const steps = stepsFor(c, d); const locked = !!c.sign?.at;
+  const c = cur(), d = curDev(); const steps = stepsFor(c, d); const locked = !!c.closed?.at;
   const idx = steps.findIndex(s => !d.ans[s.id]?.doneAt);
   const pills = steps.map((s, i) => `<span class="pill ${d.ans[s.id]?.doneAt ? 'done' : i === idx ? 'now' : ''}"></span>`).join('');
   const lastDone = idx === -1 ? steps.length - 1 : idx - 1;
@@ -413,10 +427,13 @@ V.device = () => {
   return topbar(`SN ${d.sn}`, 'case') + `<main class="wrap">
     <div class="card stack"><div class="row"><div class="grow"><h2>${esc(d.sn)}</h2><div class="small muted">${esc(d.typ || '')}${d.child ? ' · Child-Case ' + esc(d.child) : ''}</div></div><span class="badge b-run">${esc(fam)}</span></div>
       ${locked ? (d.linie ? `<div class="small muted">${esc(d.linie)}</div>` : '') : `<div class="row wrap-r"><span class="small muted">Linie:</span>${[...new Set(c.devices.map(x => x.linie).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de', { numeric: true })).map(l => `<button class="chip ${d.linie === l ? 'on' : ''}" data-act="setLinie" data-v="${esc(l)}">${esc(l)}</button>`).join('')}<button class="chip" data-act="newLinie">+ Linie</button></div>`}
+      <div class="row wrap-r"><span class="small muted grow">Nächste Kalibrierung: <b style="color:var(--text)">${nextDue(c, d)}</b> (${intervalFor(c, d)} Monate)</span>${ivSelect('dev', d.interval, locked, 'wie Gerätetyp (' + famInterval(c, d.fam) + ')')}</div>
       <div class="pills">${pills}</div><div class="small muted">${idx === -1 ? 'Alle Schritte erledigt' : `Schritt ${idx + 1} von ${steps.length}`}</div>
       ${idx !== -1 && !locked && allOkLabel ? `<button class="btn ok big" data-act="allOk">${ICON.check} ${allOkLabel}</button>` : ''}</div>
     ${d.bulk ? `<div class="lockinfo">${ICON.lock}<span>Per Sammel-Abschluss „Alles OK“ erledigt (${fmtDT(d.bulk)}). Steht so im Bericht.</span></div>` : ''}
-    ${cards}${tail}
+    ${cards}
+    <div class="card stack"><div class="row"><h2 class="grow">Weitere Fotos zum Gerät</h2><span class="small muted">optional, erscheinen im Bericht</span></div>${photoGrid(d.photos, 0, 'dev', locked)}</div>
+    ${tail}
   </main>`;
 };
 
@@ -437,27 +454,23 @@ V.ue = () => {
     <div class="card stack"><div class="lbl" style="color:var(--accentfg)">So steht's im Bericht</div><div class="quote" id="ue-sentence">„${esc(ueSentence(c))}“</div></div>
   </main>
   <div class="bar"><div class="in"><span class="hint ${miss.length ? 'bad' : 'ok'}" id="ue-hint">${locked ? ICON.check + ' Abgeschlossen ' + fmtT(u.doneAt) : miss.length ? ICON.warn + ' ' + esc(miss[0]) + (miss.length > 1 ? ` (+${miss.length - 1})` : '') : ICON.check + ' Alles vollständig'}</span>
-    ${locked ? `${c.sign?.at ? '' : '<button class="btn sec" data-act="ueReopen">Bearbeiten</button>'}<button class="btn pri" data-act="goSign">Zur Unterschrift</button>` : `<button class="btn ${miss.length ? '' : 'ok'}" ${miss.length ? 'disabled' : ''} data-act="ueDone" id="ue-btn">Übergabe abschließen</button>`}</div></div>`;
+    ${locked ? `${c.closed?.at ? '' : '<button class="btn sec" data-act="ueReopen">Bearbeiten</button>'}<button class="btn pri" data-act="goSign">Zum Abschluss</button>` : `<button class="btn ${miss.length ? '' : 'ok'}" ${miss.length ? 'disabled' : ''} data-act="ueDone" id="ue-btn">Übergabe abschließen</button>`}</div></div>`;
 };
 
 function counts(c) { const r = { ok: 0, note: 0, fail: 0 }; c.devices.forEach(d => r[devStatus(c, d)] = (r[devStatus(c, d)] || 0) + 1); return r; }
 
 V.sign = () => {
   const c = cur(); const k = counts(c); const needEnd = !c.times.ende;
-  if (c.sign?.at) return V.done();
-  return topbar('Unterschrift', 'case') + `<main class="wrap">
-    <div><h1>Abschluss beim Kunden</h1><div class="muted small">Bitte dem Kunden zeigen. Danach ist der Bericht gesperrt.</div></div>
+  if (c.closed?.at) return V.done();
+  return topbar('Abschluss', 'case') + `<main class="wrap">
+    <div><h1>Einsatz abschließen</h1><div class="muted small">Danach ist der Bericht gesperrt. Korrekturen gehen nur noch als Nachtrag.</div></div>
     <div class="card stack"><div class="lbl">Zusammenfassung</div>
       <div class="grid3"><div class="val ok" style="outline:0"><b>${k.ok}</b><small>OK</small></div><div class="val" style="background:var(--warnbg)"><b style="color:var(--warnfg)">${k.note}</b><small>OK mit Hinweis</small></div><div class="val bad" style="outline:0"><b>${k.fail}</b><small>nicht bestanden</small></div></div>
       <div class="small">Ankunft ${fmtT(tv(c.times.ankunft))} · Arbeit ${fmtT(tv(c.times.beginn))}–${fmtT(tv(c.times.ende))} · Arbeitszeit <b>${fmtDur(workMs(c))}</b></div>
       <div class="quote small">${esc(ueSentence(c))}</div></div>
-    ${needEnd ? `<div class="card stack"><div class="lockinfo">${ICON.lock}<span>Vor der Unterschrift muss das Arbeitsende gestempelt sein.</span></div><button class="btn pri" data-act="stamp" data-k="ende">Arbeit jetzt beenden</button></div>` : `
-    <div class="card stack" style="outline:2px solid var(--accent)"><h2>Bestätigung durch den Kunden</h2><div class="quote">${CONFIRM}</div>
-      <label class="field">Name in Druckbuchstaben (Pflicht)<input class="inp" id="sig-name" value="${esc(c.ap || '')}"></label>
-      <div class="sig"><canvas id="sig"></canvas><span class="hint">Hier mit Finger oder Stift unterschreiben</span></div>
-      <div class="row"><button class="btn ghost" data-act="sigClear">Unterschrift löschen</button><span class="grow"></span></div></div>`}
+    ${needEnd ? `<div class="card stack"><div class="lockinfo">${ICON.lock}<span>Vor dem Abschluss muss das Arbeitsende gestempelt sein.</span></div><button class="btn pri" data-act="stamp" data-k="ende">Arbeit jetzt beenden</button></div>` : ''}
   </main>
-  ${needEnd ? '' : `<div class="bar"><div class="in"><span class="hint muted small">Danach: PDF + CE-Übertragung</span><button class="btn ok" data-act="doSign">Unterschreiben &amp; sperren</button></div></div>`}`;
+  ${needEnd ? '' : `<div class="bar"><div class="in"><span class="hint muted small">Danach: PDF + CE-Übertragung</span><button class="btn ok" data-act="doClose">Einsatz abschließen</button></div></div>`}`;
 };
 
 function copyField(label, text, id) {
@@ -469,8 +482,8 @@ V.done = () => {
   const byFlow = {}; c.devices.forEach(d => (byFlow[flowOf(c, d)] = byFlow[flowOf(c, d)] || []).push(d));
   const fails = c.devices.filter(d => devFail(c, d));
   return topbar('Bericht', 'case') + `<main class="wrap">
-    <div class="card stack" style="outline:2px solid var(--ok)"><div class="row"><span class="dot ok">${ICON.check}</span><h2 class="grow">Unterschrieben &amp; gesperrt</h2></div>
-      <div class="small muted">${esc(c.sign.name)} · ${fmtDT(c.sign.at)} · ${k.ok} OK, ${k.note} mit Hinweis, ${k.fail} nicht bestanden</div></div>
+    <div class="card stack" style="outline:2px solid var(--ok)"><div class="row"><span class="dot ok">${ICON.check}</span><h2 class="grow">Abgeschlossen &amp; gesperrt</h2></div>
+      <div class="small muted">Abgeschlossen am ${fmtDT(c.closed.at)} · ${k.ok} OK, ${k.note} mit Hinweis, ${k.fail} nicht bestanden</div></div>
     <button class="btn pri big" data-act="pdf">PDF-Bericht teilen / speichern</button>
     <div class="card stack"><h2>CE-Übertragung</h2>
       ${Object.entries(byFlow).map(([f, list]) => `<div class="row"><b class="grow" style="font-family:ui-monospace,Menlo,monospace">${esc(f)}</b><span class="badge ${f.includes('failed') || f.includes('defective') ? 'b-def' : 'b-ok'}">${list.length} Gerät${list.length === 1 ? '' : 'e'}</span></div>`).join('')}
@@ -490,7 +503,6 @@ function render() {
   if (!['home', 'newcase'].includes(ui.view) && (!cur() || cur().v !== 2)) ui.view = 'home';
   if (ui.view === 'device' && !curDev()) ui.view = 'case';
   $('#app').innerHTML = V[ui.view]();
-  if (ui.view === 'sign') setupSig();
 }
 function go(view) { ui.view = view; render(); window.scrollTo(0, 0); }
 
@@ -523,7 +535,7 @@ const ACT = {
   async createCase() {
     const c = { v: 2, id: uid(), createdAt: Date.now(), art: document.querySelector('#nc-art .chip.on').dataset.k,
       parent: $('#nc-parent').value.trim(), kunde: $('#nc-kunde').value.trim(), land: $('#nc-land').value.trim(), ap: $('#nc-ap').value.trim(), adresse: $('#nc-adr').value.trim(),
-      checklist: clone(CHECKLIST), times: { pausen: [] }, zustand: { vorher: {}, nachher: {} }, devices: [], ue: {}, sign: null, korrekturen: [], nachtraege: [] };
+      checklist: clone(CHECKLIST), times: { pausen: [] }, zustand: { vorher: {}, nachher: {} }, devices: [], ue: {}, closed: null, korrekturen: [], nachtraege: [], intervals: loadIntervals(kundeOf()) };
     cases.push(c); await save(c, true); ui.caseId = c.id; go('case');
   },
   stamp(ds) { cur().times[ds.k] = { t: Date.now() }; save(); render(); },
@@ -582,9 +594,9 @@ const ACT = {
   },
   openDev(ds) {
     const c = cur();
-    if (!c.sign?.at && !(c.times.beginn && zustandOk(c.zustand.vorher))) { toast('Erst „Angekommen“, „Arbeit beginnen“ und Foto „Kundenzustand vorher“'); return; }
+    if (!c.closed?.at && !(c.times.beginn && zustandOk(c.zustand.vorher))) { toast('Erst „Angekommen“, „Arbeit beginnen“ und Foto „Kundenzustand vorher“'); return; }
     if (ui.selecting) { ACT.sel(ds); return; }
-    ui.devId = ds.id; const d = curDev(); if (!d.linie && c.lastLinie && !c.sign?.at) { d.linie = c.lastLinie; save(); }
+    ui.devId = ds.id; const d = curDev(); if (!d.linie && c.lastLinie && !c.closed?.at) { d.linie = c.lastLinie; save(); }
     ui.search = ''; go('device');
   },
   ans(ds) {
@@ -620,17 +632,12 @@ const ACT = {
   goSign() { if (stage(cur()) < 3) return; go('sign'); },
   ue(ds) { cur().ue[ds.f] = ds.v; save(); render(); },
   ueDone() { const u = cur().ue; if (ueMissing(u).length) return; u.doneAt = Date.now(); u.sentence = ueSentence(cur()); save(); go('sign'); },
-  ueReopen() { if (cur().sign?.at) return; delete cur().ue.doneAt; save(); render(); },
-  sigClear() { setupSig(true); },
-  async doSign() {
-    const c = cur(); const name = $('#sig-name').value.trim();
-    if (!name) { $('#sig-name').focus(); toast('Bitte Namen in Druckbuchstaben eintragen'); return; }
-    if (!sigState.strokes) { toast('Bitte unterschreiben lassen'); return; }
-    const r = await modal(`<h2>Jetzt sperren?</h2><div>Danach kann der Bericht nicht mehr geändert werden. Korrekturen gehen nur noch als Nachtrag.</div>
-      <div class="grid2"><button class="btn sec" data-m="cancel">Zurück</button><button class="btn ok" data-m="ok">Unterschreiben &amp; sperren</button></div>`);
-    if (!r) return;
-    c.sign = { name, png: sigState.canvas.toDataURL('image/png'), at: Date.now(), text: CONFIRM };
-    await save(c, true); go('done');
+  ueReopen() { if (cur().closed?.at) return; delete cur().ue.doneAt; save(); render(); },
+  async doClose() {
+    const c = cur();
+    const r = await modal(`<h2>Einsatz abschließen?</h2><div>Danach kann der Bericht nicht mehr geändert werden. Korrekturen gehen nur noch als Nachtrag.</div>
+      <div class="grid2"><button class="btn sec" data-m="cancel">Zurück</button><button class="btn ok" data-m="ok">Abschließen</button></div>`);
+    if (!r) return; c.closed = { at: Date.now() }; await save(c, true); go('done');
   },
   async pdf() { try { const blob = await buildPdf(cur()); await shareFile(blob, pdfName(cur()), 'application/pdf'); } catch (e) { console.error(e); alert('PDF-Fehler: ' + e.message); } },
   async csv() { const c = cur(); await shareFile(new Blob([buildCsv(c)], { type: 'text/csv' }), `CE_${(c.parent || 'Einsatz').replace(/[^\w-]/g, '_')}.csv`, 'text/csv'); },
@@ -682,9 +689,16 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-act]
 document.addEventListener('input', e => { const el = e.target; if (el.dataset.bind) setBind(el.dataset.bind, el.value, el); });
 document.addEventListener('change', async e => {
   const el = e.target;
+  if (el.dataset.iv) {
+    const c = cur(), v = el.value === '' ? null : +el.value; c.intervals = c.intervals || { def: 12, byFam: {} };
+    if (el.dataset.iv === 'def') c.intervals.def = v ?? 12;
+    else if (el.dataset.iv === 'dev') { const d = curDev(); if (v == null) delete d.interval; else d.interval = v; }
+    else { const f = el.dataset.iv.slice(4); if (v == null) delete c.intervals.byFam[f]; else c.intervals.byFam[f] = v; }
+    if (el.dataset.iv !== 'dev') saveIntervals(c); save(); render(); return;
+  }
   if (el.dataset.photo && el.files?.[0]) {
     const ctx = el.dataset.photo, d = curDev();
-    const label = ctx === 'ue' ? 'Übergabe' : ctx === 'vorher' ? 'Zustand vorher' : ctx === 'nachher' ? 'Zustand nachher' : `SN ${d?.sn || ''}`;
+    const label = ctx === 'dev' ? `SN ${d?.sn || ''}` : ctx === 'ue' ? 'Übergabe' : ctx === 'vorher' ? 'Zustand vorher' : ctx === 'nachher' ? 'Zustand nachher' : `SN ${d?.sn || ''}`;
     try { const id = await addPhoto(el.files[0], label); const o = ctxObj(ctx); (o.photos = o.photos || []).push(id); if (o.noPhoto) o.noPhoto.on = false; save(); render(); }
     catch (err) { alert('Foto konnte nicht gespeichert werden: ' + err); }
   }
@@ -692,7 +706,7 @@ document.addEventListener('change', async e => {
     try {
       const res = await importCE(el.files[0]); const c = cur(); let added = 0;
       res.devices.forEach(r => { if (r.sn && !c.devices.some(d => d.sn === r.sn)) { c.devices.push(newDevice(c, r.sn, r.typ, r.child)); added++; } });
-      if (!c.kunde && res.kunde) c.kunde = res.kunde; if (!c.land && res.land) c.land = res.land;
+      if (!c.kunde && res.kunde) { c.kunde = res.kunde; c.intervals = loadIntervals(c.kunde); } if (!c.land && res.land) c.land = res.land;
       save(); render(); toast(`${added} Geräte importiert`);
     } catch (err) { alert('Import fehlgeschlagen: ' + err.message); }
   }
@@ -745,20 +759,6 @@ async function importCE(file) {
   return { devices, kunde, land };
 }
 
-/* ------------------------------------------------------------ Unterschrift */
-const sigState = { canvas: null, strokes: 0 };
-function setupSig(clear) {
-  const cv = $('#sig'); if (!cv) return;
-  const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
-  cv.width = r.width * dpr; cv.height = r.height * dpr;
-  const g = cv.getContext('2d'); g.scale(dpr, dpr); g.lineWidth = 2.6; g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = '#14212E';
-  sigState.canvas = cv; sigState.strokes = 0; if (clear) g.clearRect(0, 0, r.width, r.height);
-  let drawing = false; const pt = e => { const b = cv.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
-  cv.onpointerdown = e => { drawing = true; cv.setPointerCapture(e.pointerId); const [x, y] = pt(e); g.beginPath(); g.moveTo(x, y); g.lineTo(x + 0.1, y + 0.1); g.stroke(); sigState.strokes++; };
-  cv.onpointermove = e => { if (!drawing) return; const [x, y] = pt(e); g.lineTo(x, y); g.stroke(); };
-  cv.onpointerup = cv.onpointercancel = () => { drawing = false; };
-}
-
 /* ------------------------------------------------------------ Teilen */
 async function shareFile(blob, name, type) {
   const file = new File([blob], name, { type });
@@ -773,127 +773,231 @@ function buildCsv(c) {
   return '\uFEFF' + rows.map(r => r.map(x => `"${String(x ?? '').replace(/"/g, '""')}"`).join(';')).join('\r\n');
 }
 
-/* ------------------------------------------------------------ PDF */
+/* ------------------------------------------------------------ PDF (Design D: Deckblatt + Linien, Liste, Gerätekarten) */
 async function docId(c) {
-  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify({ ...c, sign: { ...c.sign, png: (c.sign?.png || '').length } })));
+  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(c)));
   return [...new Uint8Array(h)].slice(0, 6).map(b => b.toString(16).padStart(2, '0')).join('').toUpperCase().match(/.{4}/g).join('-');
 }
 const W1252 = '€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ';
-const pdfTxt = s => String(s ?? '').replace(/→/g, '->').replace(/[✓✔]/g, 'OK').replace(/×/g, 'x').replace(/[\u2009\u202F]/g, ' ').split('').map(ch => (ch.charCodeAt(0) < 256 || W1252.includes(ch)) ? ch : '?').join('');
+const pdfTxt = s => String(s ?? '').replace(/→/g, '->').replace(/[✓✔]/g, 'OK').replace(/×/g, 'x').replace(/≥/g, '>=').replace(/[\u2009\u202F]/g, ' ').split('').map(ch => (ch.charCodeAt(0) < 256 || W1252.includes(ch)) ? ch : '?').join('');
+const isIssue = a => a?.st === 'nok' || a?.noPhoto?.on;
+function devPhotos(c, d) {
+  const st = stepsFor(c, d); const issue = [], routine = [];
+  st.forEach(s => { const a = d.ans[s.id]; (a?.photos || []).forEach(p => (isIssue(a) ? issue : routine).push(p)); });
+  return [...issue, ...routine, ...(d.photos || [])];
+}
+function devFinding(c, d) {
+  const parts = stepsFor(c, d).filter(s => d.ans[s.id]?.st === 'nok').map(s => { const a = d.ans[s.id]; return `${s.q}: ${[a.reason, a.note].filter(Boolean).join(' – ') || 'nicht OK'}`; });
+  stepsFor(c, d).filter(s => d.ans[s.id]?.noPhoto?.on).forEach(s => parts.push(`Kein Foto bei „${s.q}“ (${d.ans[s.id].noPhoto.reason})`));
+  return parts.join('. ');
+}
+const needsBigCard = (c, d) => devStatus(c, d) !== 'ok' || (c.art === 'wk' && famObj(c, d.fam)?.detail) || c.art !== 'wk';
 
 async function buildPdf(c) {
+  const pass1 = await renderPdf(c, null);          // Probelauf: ermittelt die Seitenzahlen der Gerätekarten
+  return renderPdf(c, pass1.pageOf);
+}
+
+async function renderPdf(c, pageRef) {
+  const dry = !pageRef;
   const { PDFDocument, StandardFonts, rgb } = PDFLib;
   const doc = await PDFDocument.create();
-  doc.setTitle(`ServiceNotes ${c.parent || ''} ${c.kunde}`); doc.setCreator('ServiceNotes ' + APP_VERSION); doc.setProducer('ServiceNotes');
+  doc.setTitle(`Wartung & Kalibrierung ${c.kunde || ''} ${c.parent || ''}`); doc.setCreator('ServiceNotes ' + APP_VERSION); doc.setProducer('ServiceNotes');
   const F = await doc.embedFont(StandardFonts.Helvetica), FB = await doc.embedFont(StandardFonts.HelveticaBold);
-  const A4 = [595.28, 841.89], M = 42, CW = A4[0] - 2 * M;
-  const C = { text: rgb(.106, .141, .188), muted: rgb(.357, .404, .459), line: rgb(.84, .86, .89), dark: rgb(.078, .129, .18),
-    ok: rgb(.12, .37, .2), rep: rgb(.54, .29, .03), def: rgb(.61, .11, .08), okbg: rgb(.86, .94, .89), repbg: rgb(.99, .92, .83), defbg: rgb(.98, .88, .87), blue: rgb(.11, .3, .85), warn: rgb(.71, .33, .04), soft: rgb(.96, .97, .98) };
-  const id = await docId(c); let page, y;
-  const newPage = sub => {
-    page = doc.addPage(A4); y = A4[1] - M;
-    page.drawText('Servicedokumentation', { x: M, y: y - 16, size: 18, font: FB, color: C.dark });
-    page.drawText(pdfTxt(sub), { x: M, y: y - 31, size: 9.5, font: F, color: C.muted });
-    [['Parent-Case ', c.parent || '–'], ['Datum ', fmtD(c.createdAt)], ['Einsatz ', ARTEN[c.art].name]].forEach(([k, v], i) => {
-      const t = pdfTxt(v), w = FB.widthOfTextAtSize(t, 8.5), kw = F.widthOfTextAtSize(k, 8.5);
-      page.drawText(t, { x: A4[0] - M - w, y: y - 10 - i * 11, size: 8.5, font: FB, color: C.text }); page.drawText(k, { x: A4[0] - M - w - kw, y: y - 10 - i * 11, size: 8.5, font: F, color: C.muted }); });
-    y -= 42; page.drawLine({ start: { x: M, y }, end: { x: A4[0] - M, y }, thickness: 1.5, color: C.dark }); y -= 14;
-  };
+  const A4 = [595.28, 841.89], M = 40, CW = A4[0] - 2 * M, BOT = 46;
+  const hex = h => rgb(parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255);
+  const C = { k: hex('#111111'), y: hex('#FAB600'), g: hex('#565656'), l: hex('#E2E2E2'), s: hex('#F4F4F4'), red: hex('#C8102E'), w: hex('#FFFFFF'), mid: hex('#CFCFCF'), ph: hex('#D9D9D9') };
+  const STC = { ok: C.k, note: C.y, fail: C.red };
+  const STL = { ok: 'Bestanden', note: 'Bestanden mit Hinweis', fail: 'Nicht bestanden' };
+  const pageOf = {}; let page, y;
+  const dates = [...new Set([c.createdAt, tv(c.times.ankunft), c.closed?.at].filter(Boolean).map(fmtD))];
+  const dateStr = dates.length > 1 ? `${dates[0]} – ${dates[dates.length - 1]}` : dates[0];
+  const brand = (settings.firma || 'SIKORA').toUpperCase();
+
+  const T = (s, x, yy, o = {}) => { const font = o.b ? FB : F, size = o.s || 9; let t = pdfTxt(s);
+    if (o.max) while (t.length > 1 && font.widthOfTextAtSize(t, size) > o.max) t = t.slice(0, -2) + '…';
+    const w = font.widthOfTextAtSize(t, size); const xx = o.right ? x - w : o.center ? x - w / 2 : x;
+    page.drawText(t, { x: xx, y: yy, size, font, color: o.c || C.k }); return w; };
   const wrap = (s, font, size, w) => { const out = []; pdfTxt(s).split('\n').forEach(par => { let line = ''; par.split(' ').forEach(word => { const t = line ? line + ' ' + word : word; if (font.widthOfTextAtSize(t, size) <= w) line = t; else { if (line) out.push(line); line = word; } }); out.push(line); }); return out; };
-  const ensure = (h, sub) => { if (y - h < M + 24) newPage(sub); };
-  const text = (s, o = {}) => { const size = o.size || 9.5, font = o.bold ? FB : F, lh = size * 1.35; wrap(s, font, size, o.w ?? CW).forEach(l => { ensure(lh, o.sub); page.drawText(l, { x: o.x ?? M, y: y - size, size, font, color: o.color || C.text }); y -= lh; }); };
-  const heading = (s, sub, color) => { ensure(40, sub); y -= 6; page.drawText(pdfTxt(s.toUpperCase()), { x: M, y: y - 10, size: 10, font: FB, color: color || C.dark }); y -= 18; };
-  const kv = (rows, kw, sub) => rows.forEach(([k, v]) => { const lines = wrap(v, F, 9.5, CW - kw); const h = lines.length * 13 + 4; ensure(h, sub);
-    page.drawText(pdfTxt(k), { x: M, y: y - 9.5, size: 9.5, font: F, color: C.muted }); lines.forEach((l, i) => page.drawText(l, { x: M + kw, y: y - 9.5 - i * 13, size: 9.5, font: F, color: C.text }));
-    y -= h; page.drawLine({ start: { x: M, y: y + 1 }, end: { x: A4[0] - M, y: y + 1 }, thickness: .4, color: C.line }); y -= 3; });
-  const allPhotos = await DB.all('photos'); const imgCache = new Map();
-  const getImg = async pid => { if (imgCache.has(pid)) return imgCache.get(pid); const p = allPhotos.find(x => x.id === pid); if (!p) return null; const im = await doc.embedJpg(new Uint8Array(await p.blob.arrayBuffer())); imgCache.set(pid, im); return im; };
-  const photoRow = async (ids, sub, h = 110, per = 3) => { if (!ids?.length) return; const gap = 8, w = (CW - gap * (per - 1)) / per;
-    for (let i = 0; i < ids.length; i += per) { ensure(h + 8, sub);
-      for (let j = 0; j < per && i + j < ids.length; j++) { const im = await getImg(ids[i + j]); if (!im) continue; const sc = Math.min(w / im.width, h / im.height);
-        page.drawImage(im, { x: M + j * (w + gap) + (w - im.width * sc) / 2, y: y - h + (h - im.height * sc) / 2, width: im.width * sc, height: im.height * sc }); }
-      y -= h + 8; } };
-  const k = counts(c); const SUB1 = ARTEN[c.art].name + ' · ' + (c.kunde || '');
+  const R = (x, yy, w, h, color, border) => page.drawRectangle({ x, y: yy, width: w, height: h, color, borderColor: border, borderWidth: border ? 1.2 : 0 });
+  const icon = (kind, x, yy, s = 9) => {
+    if (kind === 'note') { page.drawSvgPath(`M ${s / 2} 0 L ${s} ${s} L 0 ${s} Z`, { x, y: yy + s, color: C.y }); R(x + s / 2 - 0.6, yy + s * 0.32, 1.2, s * 0.38, C.k); R(x + s / 2 - 0.6, yy + s * 0.12, 1.2, 1.2, C.k); return; }
+    R(x, yy, s, s, kind === 'fail' ? C.red : C.k);
+    const lw = Math.max(1, s * 0.14);
+    if (kind === 'fail') { page.drawLine({ start: { x: x + s * .27, y: yy + s * .27 }, end: { x: x + s * .73, y: yy + s * .73 }, thickness: lw, color: C.w }); page.drawLine({ start: { x: x + s * .27, y: yy + s * .73 }, end: { x: x + s * .73, y: yy + s * .27 }, thickness: lw, color: C.w }); }
+    else { page.drawLine({ start: { x: x + s * .22, y: yy + s * .52 }, end: { x: x + s * .42, y: yy + s * .3 }, thickness: lw, color: C.w }); page.drawLine({ start: { x: x + s * .42, y: yy + s * .3 }, end: { x: x + s * .8, y: yy + s * .74 }, thickness: lw, color: C.w }); }
+  };
+  const newPage = sub => {
+    page = doc.addPage(A4); y = A4[1] - 30;
+    T(brand, M, y - 14, { b: true, s: 15 }); const bw = FB.widthOfTextAtSize(pdfTxt(brand), 15);
+    T(sub, M + bw + 14, y - 13, { s: 9.5, c: C.g });
+    T(`Parent-Case ${c.parent || '–'}`, A4[0] - M, y - 6, { right: true, s: 8.5, b: true }); T(dateStr, A4[0] - M, y - 17, { right: true, s: 8.5, c: C.g });
+    y -= 28; R(0, y - 3, A4[0], 3, C.y); y -= 22;
+  };
+  const ensure = (h, sub) => { if (y - h < BOT) { newPage(sub); return true; } return false; };
+  const imgCache = new Map(); let allPhotos = null;
+  const getImg = async pid => { if (dry) return null; if (imgCache.has(pid)) return imgCache.get(pid); allPhotos = allPhotos || await DB.all('photos'); const p = allPhotos.find(x => x.id === pid); if (!p) return null;
+    const im = await doc.embedJpg(new Uint8Array(await p.blob.arrayBuffer())); imgCache.set(pid, im); return im; };
+  const { pushGraphicsState, popGraphicsState, rectangle, clip, endPath } = PDFLib;
+  const photoBox = async (pid, x, yy, w, h) => { R(x, yy, w, h, C.ph); const im = await getImg(pid); if (!im) return;
+    const sc = Math.max(w / im.width, h / im.height);   // füllend zuschneiden
+    page.pushOperators(pushGraphicsState(), rectangle(x, yy, w, h), clip(), endPath());
+    page.drawImage(im, { x: x + (w - im.width * sc) / 2, y: yy + (h - im.height * sc) / 2, width: im.width * sc, height: im.height * sc });
+    page.pushOperators(popGraphicsState()); };
+  const badge = (st, xr, yy) => { const t = STL[st].toUpperCase(), w = FB.widthOfTextAtSize(t, 7.5) + 12; R(xr - w, yy, w, 14, STC[st]); T(t, xr - w + 6, yy + 4.2, { b: true, s: 7.5, c: st === 'note' ? C.k : C.w }); };
+  const lineBar = (label, right) => { const w = FB.widthOfTextAtSize(pdfTxt(label), 9) + 14; R(M, y - 15, w, 15, C.k); T(label, M + 7, y - 11, { b: true, s: 9, c: C.y });
+    R(M + w + 6, y - 8, CW - w - 6 - (right ? F.widthOfTextAtSize(right, 7.5) + 10 : 0), 1.2, C.l); if (right) T(right, A4[0] - M, y - 10.5, { right: true, s: 7.5, c: C.g }); y -= 23; };
+  const sectionTitle = (t) => { T(t, M, y - 13, { b: true, s: 13 }); y -= 24; };
 
+  const k = counts(c); const devs = c.devices;
+  const groupKey = d => d.linie || (c.art === 'wk' ? famObj(c, d.fam)?.name : 'Geräte') || 'Geräte';
+  const hasLines = devs.some(d => d.linie);
+  const groups = []; devs.forEach(d => { const g = hasLines ? (d.linie || 'Ohne Linie') : groupKey(d); let e = groups.find(x => x.name === g); if (!e) groups.push(e = { name: g, devs: [] }); e.devs.push(d); });
+  groups.sort((a, b) => (a.name === 'Ohne Linie') - (b.name === 'Ohne Linie') || (hasLines ? a.name.localeCompare(b.name, 'de', { numeric: true }) : 0));
+  const ordered = groups.flatMap(g => g.devs); const num = new Map(ordered.map((d, i) => [d.id, String(i + 1).padStart(2, '0')]));
+  const pRef = d => pageRef?.[d.id] ? `S. ${pageRef[d.id]}` : '';
+  const SUB1 = ARTEN[c.art].name === 'Wartung & Kalibrierung' ? 'Wartungs- und Kalibrierbericht' : ARTEN[c.art].name;
+
+  /* ---------- Seite 1: Deckblatt */
   newPage(SUB1);
-  const colW = (CW - 14) / 2, y0 = y;
-  const block = (x, title, lines) => { let yy = y0; page.drawText(pdfTxt(title), { x, y: yy - 10, size: 10, font: FB, color: C.dark }); yy -= 24;
-    lines.filter(l => l[0]).forEach(([t, b]) => wrap(t, b ? FB : F, b ? 11 : 9.5, colW).forEach(l => { page.drawText(l, { x, y: yy - 10, size: b ? 11 : 9.5, font: b ? FB : F, color: C.text }); yy -= 14; })); return yy; };
-  const ya = block(M, 'KUNDE', [[c.kunde || '–', true], [c.adresse], [c.land], [c.ap ? 'Ansprechpartner vor Ort: ' + c.ap : '']]);
-  const yb = block(M + colW + 14, 'DURCHGEFÜHRT VON', [[settings.name || '[Name in Einstellungen eintragen]', true], [settings.firma], ['Checklisten: ' + (c.checklist.name || '') + (c.checklist.version ? ' (' + c.checklist.version + ')' : '')]]);
-  y = Math.min(ya, yb) - 6;
-  heading('Zeiten · automatisch erfasst', SUB1);
-  const tRow = (l, key) => { const t = c.times[key]; if (!t) return [l, '–']; return [l, t.korr != null ? `${fmtT(t.korr)} (korrigiert, erfasst ${fmtT(t.t)} – Grund: ${t.grund})` : fmtT(t.t)]; };
-  kv([tRow('Ankunft beim Kunden', 'ankunft'), tRow('Arbeitsbeginn', 'beginn'), ['Pausen', (c.times.pausen || []).filter(p => p.ende).map(p => `${fmtT(p.start)}–${fmtT(p.ende)}`).join(', ') || 'keine'], tRow('Arbeitsende', 'ende'), ['Arbeitszeit (ohne Pausen)', fmtDur(workMs(c))]], 170, SUB1);
-  heading('Ergebnis', SUB1); ensure(46, SUB1);
-  const bw = (CW - 24) / 4;
-  [[k.ok, 'OK', C.okbg, C.ok], [k.note, 'OK mit Hinweis', C.repbg, C.rep], [k.fail, 'nicht bestanden', C.defbg, C.def], [c.devices.length, 'Geräte gesamt', C.soft, C.text]].forEach(([n, l, bg, fg], i) => {
-    const x = M + i * (bw + 8); page.drawRectangle({ x, y: y - 40, width: bw, height: 40, color: bg });
-    page.drawText(String(n || 0), { x: x + 8, y: y - 22, size: 16, font: FB, color: fg }); page.drawText(pdfTxt(l), { x: x + 8, y: y - 34, size: 8.5, font: F, color: fg }); });
-  y -= 50; text('Messwerte und Prüfmittel stehen in den Kalibrier-Zertifikaten. Einzelnachweis und Auffälligkeiten im Anhang.', { color: C.muted, size: 8.5, sub: SUB1 });
-  heading('Kundenzustand vorher / nachher', SUB1);
-  const zText = (lbl, z) => `${lbl}: ${(z.photos || []).length ? z.photos.length + ' Foto(s)' : 'KEIN FOTO – Grund: ' + (z.noPhoto?.reason || '')}`;
-  text(zText('Vorher', c.zustand.vorher) + '   ·   ' + zText('Nachher', c.zustand.nachher), { sub: SUB1 });
-  await photoRow([...(c.zustand.vorher.photos || []), ...(c.zustand.nachher.photos || [])], SUB1, 70, 5);
-  heading('Zustand bei Übergabe', SUB1, C.warn);
-  const u = c.ue || {};
-  kv([['Funktionstest durchgeführt', u.funk === 'ja' ? 'Ja' : `Nein – ${u.funkText || ''}`], ['Test unter realen Produktionsbedingungen', u.prod === 'ja' ? 'Ja' : 'Nein'],
-    ...(u.prod === 'nein' ? [['Grund', u.prodReason === 'Sonstiges' ? u.prodText : u.prodReason], ['Ersatzweise getestet', u.ersatz]] : []),
-    ['Nachweis', (u.photos || []).length ? `${u.photos.length} Foto(s), Übergabe ${fmtT(u.doneAt)}` : `KEIN FOTO – Grund: ${u.noPhoto?.reason || ''}`]], 200, SUB1);
-  await photoRow(u.photos, SUB1, 70, 5);
-  ensure(190, SUB1); heading('Bestätigung durch den Kunden', SUB1, C.blue);
-  text(c.sign?.text || CONFIRM, { sub: SUB1 }); if (u.prod === 'nein') text('Dies schließt die Angabe ein, dass ein Test unter realen Produktionsbedingungen nicht möglich war.', { sub: SUB1 });
-  y -= 8; const sw = (CW - 28) / 3, base = y - 62;
-  if (c.sign?.png) { const sig = await doc.embedPng(await (await fetch(c.sign.png)).arrayBuffer()); const sc = Math.min(sw / sig.width, 58 / sig.height); page.drawImage(sig, { x: M + sw + 14, y: base + 2, width: sig.width * sc, height: sig.height * sc }); }
-  [[c.sign?.name || '', 'Name in Druckbuchstaben'], ['', 'Unterschrift Kunde'], [c.sign ? fmtDT(c.sign.at) + ' Uhr' : '', 'Datum, Uhrzeit (automatisch) · vor Ort']].forEach(([v, l], i) => { const x = M + i * (sw + 14);
-    if (v) page.drawText(pdfTxt(v), { x, y: base + 4, size: 10.5, font: F, color: C.text }); page.drawLine({ start: { x, y: base }, end: { x: x + sw, y: base }, thickness: .8, color: C.text }); page.drawText(pdfTxt(l), { x, y: base - 10, size: 7.5, font: F, color: C.muted }); });
-  y = base - 20;
-
-  const SUB2 = 'Anhang 1 · Einzelnachweis aller Geräte'; newPage(SUB2);
-  text('Jede Zeile entspricht einer abgeschlossenen Checkliste. Uhrzeit = Abschluss. * = Sammel-Abschluss „Alles OK“.', { color: C.muted, size: 8.5, sub: SUB2 }); y -= 4;
-  const cols = [['#', 18], ['Seriennr.', 78], ['Typ', 104], ['Child-Case', 74], ['Ergebnis', 70], ['Status CE', 112], ['Uhrzeit', 34], ['Fotos', 21]];
-  const thead = () => { let x = M; cols.forEach(([h, w]) => { page.drawText(pdfTxt(h.toUpperCase()), { x, y: y - 8, size: 7, font: FB, color: C.muted }); x += w; }); y -= 12; page.drawLine({ start: { x: M, y }, end: { x: A4[0] - M, y }, thickness: .7, color: C.line }); y -= 2; };
-  thead();
-  c.devices.forEach((d, i) => {
-    const st = devStatus(c, d); const nph = Object.values(d.ans).reduce((s, a) => s + (a.photos || []).length, 0); const last = Math.max(0, ...Object.values(d.ans).map(a => a.doneAt || 0));
-    const cells = [String(i + 1), d.sn, (d.typ || '') + (d.linie ? ' · ' + d.linie : ''), d.child, STATUS[st][0] + (d.bulk ? '*' : ''), flowOf(c, d).replace('Device_', ''), last ? fmtT(last) : '', nph ? String(nph) : '–'];
-    const lines = cells.map((v, j) => wrap(v || '', j === 1 ? FB : F, 8, cols[j][1] - 4)); const h = Math.max(...lines.map(l => l.length)) * 10 + 5;
-    if (y - h < M + 24) { newPage(SUB2); thead(); }
-    let x = M; lines.forEach((ls, j) => { ls.forEach((l, li) => page.drawText(l, { x, y: y - 8 - li * 10, size: 8, font: j === 1 ? FB : F, color: j === 4 ? (st === 'ok' ? C.ok : st === 'note' ? C.rep : C.def) : C.text })); x += cols[j][1]; });
-    y -= h; page.drawLine({ start: { x: M, y: y + 1 }, end: { x: A4[0] - M, y: y + 1 }, thickness: .3, color: C.line });
-  });
-
-  const SUB3 = 'Anhang 2 · Auffälligkeiten, Fotos, Protokoll'; newPage(SUB3);
-  const isIssue = a => a?.st === 'nok' || a?.noPhoto?.on;
-  const issues = c.devices.filter(d => stepsFor(c, d).some(s => isIssue(d.ans[s.id])));
-  if (!issues.length) text('Keine Auffälligkeiten.', { sub: SUB3 });
-  for (const d of issues) {
-    const st = devStatus(c, d);
-    heading(`SN ${d.sn} · ${d.typ || ''}${d.child ? ' · ' + d.child : ''}`, SUB3, st === 'fail' ? C.def : st === 'note' ? C.rep : C.dark);
-    for (const s of stepsFor(c, d)) {
-      const a = d.ans[s.id] || {}; if (!isIssue(a)) continue;
-      const rows = [['Prüfpunkt', s.q], ['Ergebnis', stepSummary(s, a)]]; if (a.noPhoto?.on) rows.push(['Foto', 'NICHT MÖGLICH – ' + (a.noPhoto.reason || '')]); rows.push(['Abgeschlossen', fmtDT(a.doneAt)]);
-      kv(rows, 110, SUB3); await photoRow(a.photos, SUB3, 95); y -= 4;
+  T(ARTEN[c.art].name, M, y - 24, { b: true, s: 25 }); y -= 40;
+  T(`Zustand Ihrer Messtechnik · ${c.kunde || ''} · ${dateStr}`, M, y - 2, { s: 10.5, c: C.g }); y -= 26;
+  const kp = [[devs.length, 'Geräte geprüft', null, C.k], [k.ok, 'Bestanden', 'ok', C.k], [k.note || 0, 'Mit Hinweis', 'note', C.y], [k.fail || 0, 'Nicht bestanden', 'fail', C.red]];
+  const kw = (CW - 3 * 16) / 4;
+  kp.forEach(([n, l, ic, col], i) => { const x = M + i * (kw + 16); R(x, y - 3, kw, 3, col); T(String(n || 0), x, y - 30, { b: true, s: 24 }); if (ic) icon(ic, x, y - 45, 8); T(l, x + (ic ? 12 : 0), y - 44, { s: 8.5, c: C.g }); });
+  y -= 62;
+  // Infobox
+  const colW = (CW - 32) / 3; const u = c.ue || {};
+  const infoCols = [
+    ['KUNDE', [[c.kunde || '–', true], [c.adresse], [c.land], [c.ap ? 'Ansprechpartner: ' + c.ap : '']]],
+    ['EINSATZ', [[ARTEN[c.art].name], [dateStr], [`Ankunft ${fmtT(tv(c.times.ankunft))} · Ende ${fmtT(tv(c.times.ende))}`], ['Techniker: ' + (settings.name || '–')]]],
+    ['ÜBERGABE', [[u.funk === 'ja' ? 'Funktionstest durchgeführt' : 'Kein Funktionstest: ' + (u.funkText || '')], [u.prod === 'ja' ? 'Test unter Produktionsbedingungen: Ja' : 'Test unter Produktionsbedingungen: Nein'], ...(u.prod === 'nein' ? [['Grund: ' + (u.prodReason === 'Sonstiges' ? u.prodText : u.prodReason)], ['Ersatzweise: ' + (u.ersatz || '')]] : []), ['Kundenzustand vorher / nachher dokumentiert']]]];
+  const infoLines = infoCols.map(([, ls]) => ls.filter(l => l[0]).flatMap(([t, b]) => wrap(t, b ? FB : F, b ? 10.5 : 8.5, colW).map(w => [w, b])));
+  const ih = 30 + Math.max(...infoLines.map(l => l.length)) * 12.5;
+  R(M, y - ih, CW, ih, C.s);
+  infoCols.forEach(([h], i) => { const x = M + 12 + i * (colW + 4); T(h, x, y - 17, { b: true, s: 7, c: C.g }); infoLines[i].forEach(([t, b], j) => T(t, x, y - 31 - j * 12.5, { b, s: b ? 10.5 : 8.5 })); });
+  y -= ih + 20;
+  // Anlage nach Linien
+  sectionTitle(hasLines ? 'Ihre Anlage nach Linien' : 'Ihre Geräte');
+  for (const g of groups) {
+    const perRow = 5, tg = 5, tw = (CW - tg * (perRow - 1)) / perRow, th = 46;
+    ensure(23 + th + 6, SUB1); lineBar(g.name, hasLines && g.name !== 'Ohne Linie' ? 'Produktionsrichtung ->' : '');
+    for (let i = 0; i < g.devs.length; i += perRow) {
+      ensure(th + 6, SUB1); const row = g.devs.slice(i, i + perRow); const w = row.length < perRow && i === 0 ? (CW - tg * (row.length - 1)) / row.length : tw;
+      row.forEach((d, j) => { const st = devStatus(c, d), x = M + j * (w + tg); R(x, y - th, w, th, C.w, STC[st] === C.y ? C.y : STC[st]); R(x, y - th, w, th, undefined, STC[st]);
+        T(d.typ || 'Gerät', x + 6, y - 13, { b: true, s: 7.8, max: w - 22 }); icon(st, x + w - 14, y - 15, 9);
+        T(d.sn, x + 6, y - 23, { s: 6.8, c: C.g, max: w - 12 });
+        T(st === 'note' ? 'Mit Hinweis' : STL[st], x + 6, y - th + 7, { s: 6.8, b: st === 'fail', c: st === 'fail' ? C.red : C.k, max: w - 30 }); T(pRef(d), x + w - 6, y - th + 7, { right: true, s: 6.8, c: C.g }); });
+      y -= th + 6;
     }
-    if (needsPassQ(c, d)) kv([['Bewertung', d.pass === 'ja' ? 'Trotz Auffälligkeit bestanden' : 'Nicht bestanden']], 110, SUB3);
-    if (devFail(c, d) && ceComplete(d)) kv([['Problem', d.ce.desc], ['Ursache', d.ce.cause], ['Lösung', d.ce.sol]], 110, SUB3);
+    y -= 6;
   }
-  const routine = c.devices.map(d => ({ d, ids: stepsFor(c, d).filter(s => !isIssue(d.ans[s.id])).flatMap(s => d.ans[s.id]?.photos || []) })).filter(x => x.ids.length);
-  if (routine.length) {
-    const SUB4 = 'Anhang 3 · Fotodokumentation (Routinefotos)'; newPage(SUB4);
-    text('Pflichtfotos aus den Checklisten, z. B. Kundeneinstellungen und Verkabelung vor/nach der Kalibrierung. Uhrzeit und Seriennummer stehen im Foto.', { color: C.muted, size: 8.5, sub: SUB4 }); y -= 4;
-    for (const { d, ids } of routine) { ensure(80, SUB4); text(`SN ${d.sn} · ${d.typ || ''}`, { bold: true, size: 9, sub: SUB4 }); await photoRow(ids, SUB4, 62, 6); }
+  // Handlungsbedarf
+  const todo = ordered.filter(d => devStatus(c, d) !== 'ok');
+  ensure(60, SUB1); sectionTitle('Handlungsbedarf & Empfehlungen');
+  if (!todo.length) { icon('ok', M, y - 10, 9); T('Keine Auffälligkeiten. Alle Geräte in funktionsfähigem Zustand übergeben.', M + 16, y - 9, { s: 9 }); y -= 22; }
+  for (const d of todo) {
+    const st = devStatus(c, d); const lines = wrap(devFinding(c, d), F, 8.5, CW - 70); const h = 18 + lines.length * 11;
+    ensure(h, SUB1); icon(st, M, y - 12, 10);
+    let x = M + 18; x += T(d.typ, x, y - 10, { b: true, s: 9 }); T(` · SN ${d.sn}${d.linie ? ' · ' + d.linie : ''}`, x, y - 10, { s: 9 });
+    T(pRef(d).replace('S.', 'Seite'), A4[0] - M, y - 10, { right: true, s: 8, c: C.g });
+    lines.forEach((l, i) => T(l, M + 18, y - 23 - i * 11, { s: 8.5, c: C.g }));
+    y -= h; page.drawLine({ start: { x: M, y: y + 4 }, end: { x: A4[0] - M, y: y + 4 }, thickness: .6, color: C.l }); y -= 4;
   }
-  heading('Änderungsprotokoll', routine.length ? 'Anhang 3 · Fotodokumentation (Routinefotos)' : SUB3);
-  const log = [...(c.korrekturen || []).map(x => [fmtDT(x.at), `Zeitkorrektur ${x.feld}: ${fmtT(x.von)} -> ${fmtT(x.auf)}. Grund: ${x.grund}`]), ...(c.nachtraege || []).map(n => [fmtDT(n.at), `NACHTRAG nach Unterschrift: ${n.text}`])];
-  if (log.length) kv(log, 110, SUB3); else text('Keine Korrekturen, keine Nachträge.', { sub: SUB3 });
 
-  const pages = doc.getPages();
-  pages.forEach((p, i) => {
-    p.drawLine({ start: { x: M, y: 30 }, end: { x: A4[0] - M, y: 30 }, thickness: .5, color: C.line });
-    p.drawText(pdfTxt(`ServiceNotes ${APP_VERSION}${c.sign ? ' · unterschrieben ' + fmtDT(c.sign.at) + ' · danach gesperrt' : ' · ENTWURF'}`), { x: M, y: 19, size: 7, font: F, color: C.muted });
-    const r = `Dokument-ID ${id} · Seite ${i + 1} von ${pages.length}`; p.drawText(r, { x: A4[0] - M - F.widthOfTextAtSize(r, 7), y: 19, size: 7, font: F, color: C.muted });
-  });
+  /* ---------- Liste: Alle Geräte auf einen Blick */
+  newPage('Alle Geräte auf einen Blick'); sectionTitle('Alle Geräte auf einen Blick');
+  const cols = [['#', 20], ['Gerät', 118], ['Seriennummer', 92], ['Child-Case', 82], ['Ergebnis', 100], ['Nächste Prüfung', 70], ['Seite', 33]];
+  const head = () => { R(M, y - 16, CW, 16, C.k); let x = M + 5; cols.forEach(([h, w], i) => { if (i === cols.length - 1) T(h, M + CW - 5, y - 11, { right: true, b: true, s: 7.5, c: C.w }); else T(h, x, y - 11, { b: true, s: 7.5, c: C.w }); x += w; }); y -= 16; };
+  head();
+  for (const g of groups) {
+    if (ensure(36, 'Alle Geräte auf einen Blick')) head();
+    T(g.name, M + 5, y - 13, { b: true, s: 8.5 }); R(M, y - 18, CW, 1.5, C.y); y -= 20;
+    g.devs.forEach((d, i) => {
+      if (ensure(15, 'Alle Geräte auf einen Blick')) head();
+      const st = devStatus(c, d); if (i % 2) R(M, y - 15, CW, 15, C.s);
+      const vals = [num.get(d.id), d.typ, d.sn, d.child || '–', null, nextDue(c, d), pRef(d).replace('S. ', '')]; let x = M + 5;
+      cols.forEach(([, w], j) => { const yy = y - 10.5;
+        if (j === 4) { icon(st, x, yy - 1, 7.5); T(STL[st], x + 11, yy, { s: 8, b: st === 'fail', c: st === 'fail' ? C.red : C.k }); }
+        else if (j === cols.length - 1) T(vals[j], M + CW - 5, yy, { right: true, s: 8 });
+        else T(vals[j], x, yy, { s: 8, b: j === 1, c: j === 0 || j === 3 ? C.g : C.k, max: w - 6 }); x += w; });
+      y -= 15; page.drawLine({ start: { x: M, y }, end: { x: A4[0] - M, y }, thickness: .4, color: C.l });
+    });
+    y -= 6;
+  }
+  y -= 6; ensure(14, 'Alle Geräte auf einen Blick'); T('Messwerte und Prüfmittel stehen in den Kalibrier-Zertifikaten der jeweiligen Geräte.', M, y - 8, { s: 7.5, c: C.g }); y -= 16;
+
+  /* ---------- Gerätekarten */
+  const SUBD = 'Gerätedetails'; newPage(SUBD); let lastGroup = null;
+  const metaRow = (d, x, w) => { const items = [['LINIE', d.linie || '–'], ['CHILD-CASE', d.child || '–'], ['ABGESCHLOSSEN', fmtT(lastDone(d)) + ' Uhr'], ['NÄCHSTE PRÜFUNG', nextDue(c, d)]]; const cw = w / 4;
+    items.forEach(([l, v], i) => { T(l, x + i * cw, y, { b: true, s: 6.3, c: C.g }); T(v, x + i * cw, y - 11, { s: 8.5, b: i === 3, max: cw - 4 }); }); };
+  const cardHead = (d, st, h) => { R(M, y - h, CW, h, C.k); const nb = num.get(d.id); R(M + 8, y - h + (h - 14) / 2, 22, 14, C.y); T(nb, M + 19, y - h + (h - 14) / 2 + 4, { center: true, b: true, s: 8.5 });
+    let x = M + 38; x += T(d.typ || 'Gerät', x, y - h / 2 - 4, { b: true, s: h > 22 ? 11 : 10, c: C.w }); T(`SN ${d.sn}`, x + 8, y - h / 2 - 3.5, { s: 8.5, c: C.mid }); badge(st, A4[0] - M - 8, y - h / 2 - 7); };
+
+  for (const g of groups) {
+    for (const d of g.devs) {
+      const st = devStatus(c, d); const big = needsBigCard(c, d); const photos = devPhotos(c, d); const steps = stepsFor(c, d);
+      if (big) {
+        const lw = photos.length ? 190 : 0, rx = M + 10 + (lw ? lw + 14 : 0), rw = A4[0] - M - 10 - rx;
+        const checkRows = Math.ceil(steps.length / 2);
+        const finding = st === 'ok' ? 'Keine Auffälligkeiten. Gerät in funktionsfähigem Zustand übergeben.' : devFinding(c, d);
+        const fLines = wrap((st === 'fail' ? 'Handlungsbedarf: ' : st === 'note' ? 'Hinweis: ' : '') + finding, F, 8.5, rw - 20);
+        const rightH = 26 + checkRows * 12.5 + 10 + fLines.length * 11 + 14;
+        const leftH = photos.length ? (photos.length > 1 ? 110 + 6 + 66 : 140) : 0;
+        const h = 24 + 10 + Math.max(leftH, rightH) + 10;
+        const gh = g.name !== lastGroup ? 23 : 0;
+        if (ensure(h + gh + 10, SUBD)) lastGroup = null;
+        if (g.name !== lastGroup) { lineBar(g.name); lastGroup = g.name; }
+        pageOf[d.id] = doc.getPageCount();
+        const top = y; R(M, y - h, CW, h, undefined, C.l); cardHead(d, st, 24); y -= 34;
+        if (photos.length) { const x0 = M + 10;
+          if (photos.length > 1) { await photoBox(photos[0], x0, y - 110, lw, 110); await photoBox(photos[1], x0, y - 182, (lw - 6) / 2, 66); if (photos[2]) await photoBox(photos[2], x0 + (lw + 6) / 2, y - 182, (lw - 6) / 2, 66);
+            if (photos.length > 3) T(`+ ${photos.length - 3} weitere Foto(s) im Anhang`, x0, y - 192, { s: 7, c: C.g }); }
+          else await photoBox(photos[0], x0, y - 140, lw, 140); }
+        const yr = y; y = yr; metaRow(d, rx, rw); y = yr - 20; page.drawLine({ start: { x: rx, y }, end: { x: rx + rw, y }, thickness: .6, color: C.l }); y -= 14;
+        const cw = rw / 2;
+        steps.forEach((s, i) => { const a = d.ans[s.id] || {}; const x = rx + (i % 2) * cw, yy = y - Math.floor(i / 2) * 12.5;
+          const ic = a.st === 'nok' ? (s.critical || (needsPassQ(c, d) && d.pass === 'nein') ? 'fail' : 'note') : 'ok';
+          icon(ic, x, yy - 2, 8); T(s.q.split(' (')[0], x + 12, yy, { s: 8, b: a.st === 'nok', max: cw - 16 }); });
+        const fy = top - h + 10; const fh = fLines.length * 11 + 10;
+        R(rx, fy, rw, fh, C.s); R(rx, fy, 3, fh, st === 'fail' ? C.red : st === 'note' ? C.y : C.k);
+        if (st === 'ok') icon('ok', rx + 9, fy + fh / 2 - 4, 8);
+        fLines.forEach((l, i) => T(l, rx + (st === 'ok' ? 22 : 10), fy + fh - 13 - i * 11, { s: 8.5, b: false }));
+        y = top - h - 10;
+      } else {
+        const h = 24 + (photos.length ? 66 : 46); const gh = g.name !== lastGroup ? 23 : 0;
+        if (ensure(h + gh + 8, SUBD)) lastGroup = null;
+        if (g.name !== lastGroup) { lineBar(g.name); lastGroup = g.name; }
+        pageOf[d.id] = doc.getPageCount();
+        const top = y; R(M, y - h, CW, h, undefined, C.l); cardHead(d, st, 22); y -= 32;
+        const shown = photos.slice(0, 3), pw = 62, ph = 46; let x = M + 10;
+        for (const p of shown) { await photoBox(p, x, y - ph, pw, ph); x += pw + 5; }
+        const rx = M + 10 + (shown.length ? 3 * (pw + 5) + 8 : 0), rw = A4[0] - M - 10 - rx;
+        metaRow(d, rx, rw); y -= 26; icon('ok', rx, y - 2, 8); T(`Alle ${steps.length} Prüfpunkte OK · Keine Auffälligkeiten`, rx + 12, y, { s: 8.5 });
+        if (photos.length > 3) T(`+ ${photos.length - 3} Foto(s)`, rx + rw, y, { right: true, s: 7, c: C.g });
+        y = top - h - 8;
+      }
+    }
+  }
+
+  /* ---------- Übergabe & Protokoll */
+  const SUBU = 'Übergabe & Dokumentation'; ensure(200, SUBU); sectionTitle('Übergabe & Kundenzustand');
+  const ul = wrap(ueSentence(c), F, 9, CW); ul.forEach(l => { ensure(13, SUBU); T(l, M, y - 9, { s: 9 }); y -= 13; }); y -= 6;
+  const zs = [...(c.zustand.vorher.photos || []).map(p => [p, 'Vorher']), ...(c.zustand.nachher.photos || []).map(p => [p, 'Nachher']), ...(u.photos || []).map(p => [p, 'Übergabe'])];
+  const zn = [['Vorher', c.zustand.vorher], ['Nachher', c.zustand.nachher], ['Übergabe', u]].filter(([, z]) => !(z.photos || []).length && z.noPhoto?.on).map(([l, z]) => `${l}: kein Foto – ${z.noPhoto.reason}`);
+  zn.forEach(t => { ensure(13, SUBU); T(t, M, y - 9, { s: 8.5, c: C.g }); y -= 13; });
+  for (let i = 0; i < zs.length; i += 4) { ensure(100, SUBU); const w = (CW - 18) / 4; for (let j = 0; j < 4 && i + j < zs.length; j++) await photoBox(zs[i + j][0], M + j * (w + 6), y - 84, w, 84); y -= 92; }
+  const log = [...(c.korrekturen || []).map(x => `${fmtDT(x.at)} · Zeitkorrektur ${x.feld}: ${fmtT(x.von)} -> ${fmtT(x.auf)} (${x.grund})`), ...(c.nachtraege || []).map(n => `${fmtDT(n.at)} · Nachtrag: ${n.text}`)];
+  if (log.length) { y -= 8; ensure(40, SUBU); sectionTitle('Änderungsprotokoll'); log.forEach(l => wrap(l, F, 8.5, CW).forEach(w => { ensure(12, SUBU); T(w, M, y - 9, { s: 8.5 }); y -= 12; })); }
+
+  /* ---------- Fußzeilen */
+  const id = dry ? '' : await docId(c); const pages = doc.getPages();
+  pages.forEach((p, i) => { page = p;
+    p.drawLine({ start: { x: M, y: 30 }, end: { x: A4[0] - M, y: 30 }, thickness: .5, color: C.l });
+    T(`${ARTEN[c.art].name} · ${c.kunde || ''} · Parent-Case ${c.parent || '–'}`, M, 19, { s: 7, c: C.g, max: CW - 120 });
+    T(`Seite ${i + 1} von ${pages.length}`, A4[0] - M, 19, { right: true, s: 7, c: C.g });
+    T(`Erstellt mit ServiceNotes ${APP_VERSION}${c.closed ? ' · abgeschlossen ' + fmtDT(c.closed.at) : ' · ENTWURF'}${id ? ' · Dokument-ID ' + id : ''}`, M, 10, { s: 6, c: C.mid }); });
+  if (dry) return { pageOf };
   return new Blob([await doc.save()], { type: 'application/pdf' });
 }
 
