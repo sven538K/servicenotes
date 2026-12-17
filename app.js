@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.4.1';
+const APP_VERSION = '0.5.0';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -12,11 +12,25 @@ const fmtT = ts => { if (!ts) return '–'; const d = new Date(ts); return `${pa
 const fmtD = ts => { const d = new Date(ts); return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}`; };
 const fmtDT = ts => `${fmtD(ts)}, ${fmtT(ts)}`;
 const fmtDur = ms => { if (ms == null || ms < 0) return '–'; const m = Math.round(ms / 60000); return `${Math.floor(m / 60)}:${pad(m % 60)} h`; };
+// Tage als 'JJJJ-MM-TT', gerechnet wird mittags (sonst verschiebt die Zeitumstellung den Tag)
+const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const dayOf = s => new Date(s + 'T12:00:00');
+const addDays = (s, n) => { const d = dayOf(s); d.setDate(d.getDate() + n); return iso(d); };
+const today = () => iso(new Date());
+const monday = s => addDays(s, -((dayOf(s).getDay() + 6) % 7));
+function kwOf(mon) { const y = dayOf(addDays(mon, 3)).getFullYear(); return { y, kw: 1 + Math.round((dayOf(mon) - dayOf(monday(`${y}-01-04`))) / 6048e5) }; }
+const dm = s => `${s.slice(8)}.${s.slice(5, 7)}.`;
+const kwName = mon => { const { y, kw } = kwOf(mon); return `KW ${kw}${y === kwOf(monday(today())).y ? '' : '/' + y}`; };
+const kwLabel = mon => `${kwName(mon)} · ${dm(mon)}–${dm(addDays(mon, 6))}`;
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 const digits = s => String(s || '').replace(/\D/g, '');
 const clone = o => JSON.parse(JSON.stringify(o));
 const ICON = {
-  gear: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></svg>',
+  plan: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/></svg>',
+  done: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/></svg>',
+  clock: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  people: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-4 2.5-6 6-6s6 2 6 6M16 5a3.5 3.5 0 0 1 0 6.5M17.5 14.5c2.3.9 3.5 2.7 3.5 5.5"/></svg>',
+  gear: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></svg>',
   check: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>',
   lock: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
   cam: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
@@ -85,17 +99,24 @@ const DEMO_CHECKLIST = {
 function loadChecklist() { try { const j = JSON.parse(localStorage.getItem('sn-checklist') || 'null'); return j && j.format === 'servicenotes-checklisten' ? j : DEMO_CHECKLIST; } catch { return DEMO_CHECKLIST; } }
 let CHECKLIST = loadChecklist();
 
+// geraete: arbeitet mit Gerätefamilien und eigener Checkliste je Typ
 const ARTEN = {
-  wk: { name: 'Wartung & Kalibrierung', flow: { pass: 'Device_calibration_done', fail: 'Device_calibration_failed' } },
-  ibn: { name: 'Inbetriebnahme', flow: { pass: 'Device_commissioning', fail: 'Device_seen_defective' } },
-  rep: { name: 'Reparatur', flow: { pass: 'Device_seen_working', fail: 'Device_seen_defective' } }
+  wk: { name: 'Wartung & Kalibrierung', geraete: true, bericht: 'Wartungs- und Kalibrierbericht', next: 'Nächste Kalibrierung', flow: { pass: 'Device_calibration_done', fail: 'Device_calibration_failed' } },
+  w: { name: 'Wartung', geraete: true, bericht: 'Wartungsbericht', next: 'Nächste Wartung', flow: { pass: 'Device_seen_working', fail: 'Device_seen_defective' } },
+  k: { name: 'Kalibrierung', geraete: true, bericht: 'Kalibrierbericht', next: 'Nächste Kalibrierung', flow: { pass: 'Device_calibration_done', fail: 'Device_calibration_failed' } },
+  ibn: { name: 'Inbetriebnahme', bericht: 'Inbetriebnahme', next: 'Nächste Kalibrierung', flow: { pass: 'Device_commissioning', fail: 'Device_seen_defective' } },
+  rep: { name: 'Reparatur', bericht: 'Reparatur', next: 'Nächste Kalibrierung', flow: { pass: 'Device_seen_working', fail: 'Device_seen_defective' } }
 };
+const mitFam = c => !!ARTEN[c.art].geraete;
+// Nur Wartung: ohne Kalibrier-Schritte. Nur Kalibrierung: ohne Teile. Feinere Trennung über "nur": "w" | "k" in der Checklisten-Datei.
+const KAL_STEPS = ['kal', 'zert', 'aufkleber'];
+const stepInArt = (art, s) => art === 'w' ? s.nur !== 'k' && !KAL_STEPS.includes(s.id) : art === 'k' ? s.nur !== 'w' && s.type !== 'parts' : true;
 const PROD_REASONS = ['Keine Produktion am Einsatztag', 'Produktionsmaterial fehlte', 'Kunde wollte nicht warten', 'Sonstiges'];
 
 /* ------------------------------------------------------------ Zustand */
 let cases = [];
 const photoURL = new Map(), photoMeta = new Map();
-const ui = { view: 'home', caseId: null, devId: null, search: '', filter: 'alle', group: 'typ', selecting: false, selected: new Set() };
+const ui = { view: 'home', tab: 'home', prefill: null, caseId: null, devId: null, search: '', filter: 'alle', group: 'typ', selecting: false, selected: new Set() };
 const settings = JSON.parse(localStorage.getItem('sn-settings') || '{"name":"","firma":""}');
 const cur = () => cases.find(c => c.id === ui.caseId);
 const curDev = () => cur()?.devices.find(d => d.id === ui.devId);
@@ -112,7 +133,9 @@ function save(c = cur(), now = false) {
 /* ------------------------------------------------------------ Datensicherung
    Eine ZIP-Datei mit allen Einsätzen, Fotos, Checklisten und Einstellungen. Geht nur über das Teilen-Menü raus,
    die App lädt nichts hoch. bk = { at: letzte Sicherung, cases, photos, dirtySince: erste Änderung danach } */
-const BK_FORMAT = 'servicenotes-sicherung', BK_VERSION = 1, BK_REMIND_MS = 24 * 3600e3;
+// Stand eines Einsatzes: Reisezeiten haben einen eigenen Zeitstempel, damit sie die Dokument-ID des Berichts nicht ändern
+const stand = c => Math.max(c?.updatedAt || 0, c?.reiseAt || 0);
+const BK_FORMAT = 'servicenotes-sicherung', BK_VERSION = 2, BK_REMIND_MS = 24 * 3600e3;
 let bk = (() => { try { return JSON.parse(localStorage.getItem('sn-backup') || '{}') || {}; } catch { return {}; } })();
 const saveBk = () => localStorage.setItem('sn-backup', JSON.stringify(bk));
 function markDirty() { if (!bk.dirtySince) { bk.dirtySince = Date.now(); saveBk(); } }
@@ -162,7 +185,7 @@ async function readBackup(file) {
 // Was passiert beim Einspielen? Es gewinnt immer der neuere Stand, gelöscht wird nie etwas.
 function planRestore(j) {
   const plan = { neu: [], ersetzt: [], gleich: [], behalten: [] };
-  j.cases.forEach(b => { const l = cases.find(c => c.id === b.id); const tb = b.updatedAt || 0, tl = l?.updatedAt || 0;
+  j.cases.forEach(b => { const l = cases.find(c => c.id === b.id); const tb = stand(b), tl = stand(l);
     (!l ? plan.neu : tb > tl ? plan.ersetzt : tb === tl ? plan.gleich : plan.behalten).push(b); });
   const keep = new Set(plan.behalten.map(c => c.id));
   plan.photos = j.photos.filter(p => !photoMeta.has(p.id) && !keep.has(p.caseId));
@@ -199,7 +222,7 @@ function stepsFor(c, d) {
   if (c.art === 'rep') return c.checklist.repair.steps;
   if (c.art === 'ibn') return c.checklist.commissioning.steps;
   // Schritte mit onlyTyp gelten nur für bestimmte Varianten (z. B. Antriebsrad nur bei CENTERWAVE 1200/1600)
-  return famObj(c, d.fam).steps.filter(s => !s.onlyTyp || s.onlyTyp.some(m => normTyp(d.typ).includes(normTyp(m))));
+  return famObj(c, d.fam).steps.filter(s => stepInArt(c.art, s)).filter(s => !s.onlyTyp || s.onlyTyp.some(m => normTyp(d.typ).includes(normTyp(m))));
 }
 
 /* ------------------------------------------------------------ Fachlogik */
@@ -247,17 +270,24 @@ function devStatus(c, d) {
 const STATUS = { ok: ['OK', 'b-ok'], note: ['OK mit Hinweis', 'b-rep'], fail: ['Nicht bestanden', 'b-def'], open: ['Offen', 'b-open'], run: ['In Arbeit', 'b-run'] };
 const badge = st => `<span class="badge ${STATUS[st][1]}">${STATUS[st][0]}</span>`;
 const tv = t => t ? (t.korr ?? t.t) : null;
-function workMs(c) {
-  const b = tv(c.times.beginn), e = tv(c.times.ende); if (!b || !e) return null;
-  return e - b - (c.times.pausen || []).reduce((s, x) => s + (x.ende ? x.ende - x.start : 0), 0);
-}
-function kundeOf() { return ($('#nc-kunde')?.value || '').trim(); }
-function loadIntervals(kunde) { let all = {}; try { all = JSON.parse(localStorage.getItem('sn-intervals') || '{}'); } catch { } return clone(all[(kunde || '').toLowerCase()] || { def: CHECKLIST.interval || 12, byFam: {} }); }
-function saveIntervals(c) { if (!c.kunde) return; let all = {}; try { all = JSON.parse(localStorage.getItem('sn-intervals') || '{}'); } catch { } all[c.kunde.toLowerCase()] = c.intervals; localStorage.setItem('sn-intervals', JSON.stringify(all)); }
+// Beginn der Arbeit beim Kunden (times = Zeiterfassung bis v0.4, nur noch für alte Einsätze)
+const startOf = c => c.startedAt || tv(c.times?.ankunft) || tv(c.times?.beginn) || null;
+const hasReise = c => Object.values(c.reise?.tage || {}).some(t => t.e.length);
+const phase = c => c.closed?.at ? 'done' : startOf(c) || hasReise(c) ? 'run' : 'plan';
+const unlocked = c => !!startOf(c) && zustandOk(c.zustand.vorher);
+// Adresse und Ansprechpartner (adresse/ap = Textfelder bis v0.4)
+const addrLines = c => (c.adr ? [c.adr.str, [c.adr.plz, c.adr.ort].filter(Boolean).join(' ')] : [c.adresse]).filter(Boolean);
+const ortOf = c => c.adr?.ort || c.land || '';
+const KONTAKTE = [['kontakt', 'Customer Contact'], ['resp', 'Responsible Contact']];
+const kontaktOf = (c, k) => c[k] || (k === 'kontakt' && c.ap ? { name: c.ap, tel: '' } : { name: '', tel: '' });
+const kontaktHtml = c => KONTAKTE.map(([k, l]) => [l, kontaktOf(c, k)]).filter(([, x]) => x.name || x.tel).map(([l, x]) => `<div class="row"><div class="grow"><div class="small muted">${l}</div><b>${esc(x.name || '–')}</b></div>${x.tel ? `<a class="btn sec" href="tel:${esc(x.tel.replace(/[^\d+]/g, ''))}">${esc(x.tel)}</a>` : ''}</div>`).join('');
+const ivKey = (kunde, art) => (kunde || '').toLowerCase() + (art === 'w' ? '|wartung' : '');   // Wartung hat eigene Intervalle
+function loadIntervals(kunde, art) { let all = {}; try { all = JSON.parse(localStorage.getItem('sn-intervals') || '{}'); } catch { } return clone(all[ivKey(kunde, art)] || { def: CHECKLIST.interval || 12, byFam: {} }); }
+function saveIntervals(c) { if (!c.kunde) return; let all = {}; try { all = JSON.parse(localStorage.getItem('sn-intervals') || '{}'); } catch { } all[ivKey(c.kunde, c.art)] = c.intervals; localStorage.setItem('sn-intervals', JSON.stringify(all)); }
 const famInterval = (c, fam) => c.intervals?.byFam?.[fam] ?? c.intervals?.def ?? 12;
 const intervalFor = (c, d) => d.interval ?? famInterval(c, d.fam);
 const lastDone = d => Math.max(0, ...Object.values(d.ans).map(a => a.doneAt || 0));
-function nextDue(c, d) { const b = new Date(lastDone(d) || c.createdAt); b.setDate(1); b.setMonth(b.getMonth() + intervalFor(c, d)); return `${pad(b.getMonth() + 1)}/${b.getFullYear()}`; }
+function nextDue(c, d) { const b = new Date(lastDone(d) || startOf(c) || Date.now()); b.setDate(1); b.setMonth(b.getMonth() + intervalFor(c, d)); return `${pad(b.getMonth() + 1)}/${b.getFullYear()}`; }
 const IV_OPTS = [1, 3, 6, 12, 18, 24, 36];
 const ivSelect = (key, val, locked, inherit) => `<select class="inp" style="min-height:44px;width:auto" data-iv="${key}" ${locked ? 'disabled' : ''}>${inherit ? `<option value="" ${val == null ? 'selected' : ''}>${inherit}</option>` : ''}${IV_OPTS.map(m => `<option value="${m}" ${val === m ? 'selected' : ''}>${m} Monat${m === 1 ? '' : 'e'}</option>`).join('')}</select>`;
 const zustandOk = z => (z?.photos || []).length > 0 || (z?.noPhoto?.on && (z.noPhoto.reason || '').trim());
@@ -284,7 +314,8 @@ function ueMissing(u) {
   return m;
 }
 function ueSentence(c) {
-  const u = c.ue || {}; const d = fmtD(c.createdAt); const p = [];
+  const u = c.ue || {}; if (c.closed?.at && u.sentence) return u.sentence;
+  const d = fmtD(u.doneAt || Date.now()); const p = [];
   if (u.funk === 'ja') p.push('Ein Funktionstest wurde durchgeführt.');
   if (u.funk === 'nein') p.push(`Ein Funktionstest war nicht möglich: ${u.funkText || '…'}.`);
   if (u.prod === 'ja') p.push(`Die Geräte wurden am ${d} unter realen Produktionsbedingungen getestet.`);
@@ -340,26 +371,72 @@ function ctxObj(ctx) {
 }
 
 /* ------------------------------------------------------------ Views */
-const topbar = (title, back, extra = '') => `<header class="top">${back ? `<button class="back" data-act="go" data-view="${back}">‹ Zurück</button>` : ''}<div class="title">${esc(title)}</div><div class="net ${navigator.onLine ? 'on' : ''}"><i></i>${navigator.onLine ? 'Online' : 'Offline'} · lokal gespeichert</div>${extra}</header>`;
+// Hauptseiten haben links das Menü, Einsatz-Seiten einen Zurück-Knopf (zurück zur zuletzt benutzten Hauptseite)
+const TABS = { home: ['Übersicht', 'plan'], erledigt: ['Erledigt', 'done'], zeiten: ['Zeiten', 'clock'], kunden: ['Kunden', 'people'], settings: ['Einstellungen', 'gear'] };
+const topbar = (title, back) => `<header class="top">${back ? `<button class="back" data-act="go" data-view="${back === 'home' ? ui.tab : back}">‹ Zurück</button>` : ''}<div class="title">${esc(title)}</div><div class="net ${navigator.onLine ? 'on' : ''}"><i></i><span>${navigator.onLine ? 'Online' : 'Offline'}</span></div></header>`;
+const shell = html => topbar('ServiceNotes') + `<div class="shell"><nav class="side">${Object.entries(TABS).map(([k, [n, i]]) => `<button class="${ui.view === k ? 'on' : ''}" data-act="go" data-view="${k}">${ICON[i]}<span>${n}</span></button>`).join('')}</nav><main class="wrap">${html}</main></div>`;
 const V = {};
 
+function caseCard(c) {
+  if (c.v !== 2) return `<div class="card case"><div class="main"><b>${esc(c.kunde)}</b><div class="small muted">Testeinsatz aus Version 0.1 – nicht mehr bearbeitbar</div></div><button class="btn sec small" data-act="delOld" data-id="${c.id}">Löschen</button></div>`;
+  const ph = phase(c), n = c.devices.length, done = c.devices.filter(d => devDone(c, d)).length;
+  const st = ph === 'done' ? `<span class="small muted">${fmtD(c.closed.at)}</span>` : ph === 'run' ? '<span class="badge b-run">In Arbeit</span>' : '<span class="badge b-open">Geplant</span>';
+  const info = [ortOf(c), ARTEN[c.art].name, ph === 'run' && n ? `${done}/${n} Geräte` : n ? nOf(n, 'Gerät', 'Geräte') : ''].filter(Boolean).map(esc).join(' · ');
+  return `<div class="card case" data-act="open" data-id="${c.id}"><div class="main"><b>${esc(c.kunde || 'Kunde noch offen')}</b><div class="small muted">${info}</div><div class="small muted">${esc(c.parent || 'ohne Parent-Case')}</div></div>${st}</div>`;
+}
+const secHead = (t, cls = '') => `<h2 class="sec ${cls}">${t}</h2>`;
+
+// Übersicht: nur was läuft und was ansteht. Erledigtes liegt unter „Erledigt“.
 V.home = () => {
-  const list = [...cases].sort((a, b) => b.createdAt - a.createdAt).map(c => {
-    if (c.v !== 2) return `<div class="card case"><div class="main"><b>${esc(c.kunde)}</b><div class="small muted">Testeinsatz aus Version 0.1 – nicht mehr bearbeitbar</div></div><button class="btn sec small" data-act="delOld" data-id="${c.id}">Löschen</button></div>`;
-    const st = c.closed?.at ? '<span class="badge b-ok">Abgeschlossen</span>' : '<span class="badge b-run">In Arbeit</span>';
-    const done = c.devices.filter(d => devDone(c, d)).length;
-    return `<div class="card case" data-act="open" data-id="${c.id}"><div class="main"><b>${esc(c.kunde || 'Kunde noch offen')}</b><div class="small muted">${esc(c.parent || 'ohne Parent-Case')} · ${ARTEN[c.art].name} · ${fmtD(c.createdAt)} · ${done}/${c.devices.length} Geräte</div></div>${st}</div>`;
-  }).join('');
-  const cl = CHECKLIST;
-  return topbar('ServiceNotes', null, `<button class="back" data-act="go" data-view="settings">${ICON.gear} Einstellungen</button>`) + `<main class="wrap">
-    <h1>Einsätze</h1>
-    ${cl.demo ? `<div class="lockinfo" style="background:var(--warnbg);color:var(--warnfg)">${ICON.warn}<span>Es ist nur die <b>Demo-Checkliste</b> aktiv. Importiere deine Checklisten-Datei in den Einstellungen.</span></div><button class="btn sec" data-act="go" data-view="settings">Zu den Einstellungen</button>` : ''}
+  const v2 = cases.filter(c => c.v === 2), old = cases.filter(c => c.v !== 2);
+  const run = v2.filter(c => phase(c) === 'run').sort((a, b) => (startOf(b) || b.createdAt) - (startOf(a) || a.createdAt));
+  const plan = v2.filter(c => phase(c) === 'plan').sort((a, b) => (a.woche || '9') < (b.woche || '9') ? -1 : 1);
+  const now = monday(today()), groups = new Map();
+  plan.forEach(c => { const k = !c.woche ? 'Ohne Termin' : c.woche < now ? 'Termin vorbei, noch nicht gestartet' : (c.woche === now ? 'Diese Woche · ' : c.woche === addDays(now, 7) ? 'Nächste Woche · ' : '') + kwLabel(c.woche); groups.set(k, [...(groups.get(k) || []), c]); });
+  return shell(`<div class="row"><div class="grow"><h1>Übersicht</h1><div class="small muted">Heute ${fmtD(Date.now())} · ${kwName(now)}</div></div><button class="btn pri" data-act="newCase">+ Neuer Einsatz</button></div>
+    ${CHECKLIST.demo ? `<div class="lockinfo" style="background:var(--warnbg);color:var(--warnfg)">${ICON.warn}<span>Es ist nur die <b>Demo-Checkliste</b> aktiv. Importiere deine Checklisten-Datei in den Einstellungen.</span></div>` : ''}
     ${bkBanner()}
-    <button class="btn pri big" data-act="go" data-view="newcase">+ Neuer Einsatz</button>
-    ${list || '<div class="card muted">Noch keine Einsätze.</div>'}</main>`;
+    ${run.length ? secHead('In Bearbeitung') + run.map(caseCard).join('') : ''}
+    ${[...groups].map(([k, l]) => secHead(esc(k), k.startsWith('Termin') ? 'late' : '') + l.map(caseCard).join('')).join('')}
+    ${old.map(caseCard).join('')}
+    ${run.length || plan.length || old.length ? '' : `<div class="card muted">${cases.length ? 'Gerade steht nichts an.' : 'Noch keine Einsätze.'} Leg deinen nächsten Einsatz ruhig schon mit Kalenderwoche an.</div>`}`);
 };
 
-V.settings = () => { const cl = CHECKLIST; return topbar('Einstellungen', 'home') + `<main class="wrap">
+const searchBox = ph => `<div class="search">${ICON.search}<input placeholder="${ph}" data-bind="search" value="${esc(ui.search)}"></div>`;
+const hit = (...txt) => txt.join(' ').toLowerCase().includes(ui.search.trim().toLowerCase());
+V.erledigt = () => {
+  const all = cases.filter(c => c.v === 2 && phase(c) === 'done').sort((a, b) => b.closed.at - a.closed.at);
+  const list = all.filter(c => hit(c.kunde, c.parent, ortOf(c), ARTEN[c.art].name, ...c.devices.map(d => d.sn)));
+  let y = 0;
+  return shell(`<div><h1>Erledigt</h1><div class="small muted">${nOf(all.length, 'abgeschlossener Einsatz', 'abgeschlossene Einsätze')}</div></div>
+    ${all.length ? searchBox('Kunde, Case oder Seriennummer') : ''}
+    ${list.map(c => { const j = new Date(c.closed.at).getFullYear(); const h = j !== y ? secHead(j) : ''; y = j; return h + caseCard(c); }).join('') || `<div class="card muted">${all.length ? 'Keine Treffer.' : 'Abgeschlossene Einsätze landen automatisch hier.'}</div>`}`);
+};
+
+// Kunden ergeben sich aus den Einsätzen, es gibt keine zweite Datenhaltung. Der neueste Einsatz mit Angaben zählt.
+function kundenListe() {
+  const m = new Map();
+  cases.filter(c => c.v === 2 && c.kunde).sort((a, b) => b.createdAt - a.createdAt).forEach(c => { const k = c.kunde.trim().toLowerCase(); if (!m.has(k)) m.set(k, []); m.get(k).push(c); });
+  return [...m.values()].map(list => {
+    const first = f => list.find(f), a = first(c => addrLines(c).length), o = { list, kunde: list[0].kunde, land: first(c => c.land)?.land || '' };
+    if (a) o.adr = a.adr || { str: a.adresse, plz: '', ort: '' };
+    KONTAKTE.forEach(([k]) => { const c = first(c => kontaktOf(c, k).name || kontaktOf(c, k).tel); if (c) o[k] = kontaktOf(c, k); });
+    return o;
+  }).sort((a, b) => a.kunde.localeCompare(b.kunde, 'de'));
+}
+V.kunden = () => {
+  const all = kundenListe(), list = all.filter(k => hit(k.kunde, ...addrLines(k), k.land, k.kontakt?.name, k.resp?.name));
+  const dueKey = s => s.slice(3) + s.slice(0, 2);
+  return shell(`<div><h1>Kunden</h1><div class="small muted">Entsteht automatisch aus deinen Einsätzen.</div></div>
+    ${all.length ? searchBox('Kunde, Ort oder Ansprechpartner') : ''}
+    ${list.map(k => { const l = k.list.find(c => c.closed?.at && c.devices.length), due = l && l.devices.map(d => nextDue(l, d)).sort((a, b) => dueKey(a) < dueKey(b) ? -1 : 1)[0];
+      return `<div class="card stack"><div class="row"><div class="grow"><h2>${esc(k.kunde)}</h2><div class="small muted">${[...addrLines(k), k.land].filter(Boolean).map(esc).join(', ') || 'Noch keine Adresse'}</div></div>${due ? `<span class="badge b-open">${ARTEN[l.art].next.split(' ')[1]} ${due}</span>` : ''}</div>
+      ${kontaktHtml(k)}
+      <details><summary>${nOf(k.list.length, 'Einsatz', 'Einsätze')}</summary><div class="stack" style="margin-top:10px">${k.list.map(c => `<button class="btn sec" style="justify-content:space-between" data-act="open" data-id="${c.id}"><span>${esc(ARTEN[c.art].name)}</span><span class="small muted">${{ done: 'erledigt ' + fmtD(c.closed?.at || 0), run: 'in Arbeit', plan: c.woche ? kwName(c.woche) : 'geplant' }[phase(c)]}</span></button>`).join('')}</div></details>
+      <button class="btn ghost" data-act="newCase" data-id="${k.list[0].id}">Neuer Einsatz bei diesem Kunden</button></div>`; }).join('') || `<div class="card muted">${all.length ? 'Keine Treffer.' : 'Sobald du einen Einsatz mit Kundennamen anlegst, steht der Kunde hier.'}</div>`}`);
+};
+
+V.settings = () => { const cl = CHECKLIST; return shell(`<h1>Einstellungen</h1>
     ${bkCard()}
     <div class="card stack"><div class="lbl">Checklisten</div>
       <div class="small"><b>${esc(cl.name)}</b>${cl.demo ? '' : ` · Stand ${esc(cl.version)} · ${(cl.families || []).length} Gerätefamilien`}</div>
@@ -370,26 +447,34 @@ V.settings = () => { const cl = CHECKLIST; return topbar('Einstellungen', 'home'
       <label class="field">Dein Name (steht im Bericht)<input class="inp" data-bind="set.name" value="${esc(settings.name)}" placeholder="Vorname Nachname"></label>
       <label class="field">Firma<input class="inp" data-bind="set.firma" value="${esc(settings.firma)}" placeholder="Firmenname"></label>
     </div>
-    <div class="muted small">ServiceNotes Version ${APP_VERSION} · Alles bleibt auf diesem Gerät.</div></main>`;
+    <div class="muted small">ServiceNotes Version ${APP_VERSION} · Alles bleibt auf diesem Gerät.</div>`);
 };
 
-V.newcase = () => topbar('Neuer Einsatz', 'home') + `<main class="wrap">
-  <div class="card stack">
-    <div class="field">Einsatzart<div class="chips" id="nc-art">${Object.entries(ARTEN).map(([k, a], i) => `<button class="chip ${i === 0 ? 'on' : ''}" data-act="pickArt" data-k="${k}">${a.name}</button>`).join('')}</div></div>
-    <label class="field">Parent-Case-Nr.<input class="inp" id="nc-parent" placeholder="z. B. CAS43000-2026"></label>
-    <label class="field">Kunde<input class="inp" id="nc-kunde" placeholder="Wird beim Excel-Import automatisch übernommen"></label>
-    <div class="grid2"><label class="field">Land<input class="inp" id="nc-land"></label><label class="field">Ansprechpartner vor Ort<input class="inp" id="nc-ap"></label></div>
-    <label class="field">Adresse<input class="inp" id="nc-adr"></label>
-  </div>
-  <button class="btn pri big" data-act="createCase">Einsatz anlegen</button></main>`;
-
-function timeTile(c, key, label) {
-  const t = c.times[key];
-  const btnLbl = { ankunft: 'Angekommen', beginn: 'Arbeit beginnen', ende: 'Arbeit beenden' }[key];
-  const can = !c.closed?.at && (key !== 'beginn' || c.times.ankunft) && (key !== 'ende' || stage(c) >= 3);
-  return `<div class="time"><span class="k">${label}</span>${t ? `<span class="v">${fmtT(tv(t))}</span>${t.korr != null ? `<span class="c">korrigiert · erfasst ${fmtT(t.t)}</span>` : ''}${c.closed?.at ? '' : `<button class="btn ghost small" style="min-height:36px;justify-content:flex-start;padding:0" data-act="korr" data-k="${key}">korrigieren</button>`}`
-    : `<button class="btn ${can ? 'pri' : ''}" ${can ? '' : 'disabled'} data-act="stamp" data-k="${key}">${btnLbl}</button>`}</div>`;
+// Ein Formular für Anlegen und Bearbeiten
+function caseForm(c) {
+  const t = (id, label, val, ph = '', attr = '') => `<label class="field">${label}<input class="inp" id="nc-${id}" value="${esc(val)}" placeholder="${ph}" autocomplete="off" ${attr}></label>`;
+  const adr = c.adr || { str: c.adresse, plz: '', ort: '' }, now = monday(today());
+  const wochen = Array.from({ length: 53 }, (_, i) => addDays(now, i * 7)); if (c.woche && !wochen.includes(c.woche)) wochen.unshift(c.woche);
+  return `<div class="card stack">
+    <div class="field">Einsatzart<div class="chips" id="nc-art">${Object.entries(ARTEN).map(([k, a]) => `<button class="chip ${k === (c.art || 'wk') ? 'on' : ''}" data-act="pickArt" data-k="${k}">${a.name}</button>`).join('')}</div></div>
+    <div class="grid2"><label class="field">Geplant für<select class="inp" id="nc-woche"><option value="">Noch kein Termin</option>${wochen.map(w => `<option value="${esc(w)}" ${w === c.woche ? 'selected' : ''}>${kwLabel(w)}</option>`).join('')}</select></label>
+      ${t('parent', 'Parent-Case-Nr.', c.parent, 'z. B. CAS43000-2026')}</div></div>
+  <div class="card stack"><div class="lbl" style="margin:0">Kunde</div>
+    ${t('kunde', 'Firma', c.kunde, 'Wird beim Excel-Import automatisch übernommen', 'list="nc-kunden" data-kunde')}<datalist id="nc-kunden">${kundenListe().map(k => `<option value="${esc(k.kunde)}">`).join('')}</datalist>
+    ${t('str', 'Straße und Hausnummer', adr.str)}
+    <div class="grid-ort">${t('plz', 'Postleitzahl', adr.plz)}${t('ort', 'Stadt', adr.ort)}${t('land', 'Land', c.land)}</div></div>
+  ${KONTAKTE.map(([k, l]) => { const x = kontaktOf(c, k); return `<div class="card stack"><div class="lbl" style="margin:0">${l}</div><div class="grid2">${t(k + '-name', 'Name', x.name)}${t(k + '-tel', 'Telefon', x.tel, '', 'type="tel"')}</div></div>`; }).join('')}`;
 }
+function readForm() {
+  const v = id => $('#nc-' + id).value.trim();
+  return { art: document.querySelector('#nc-art .chip.on').dataset.k, woche: v('woche'), parent: v('parent'), kunde: v('kunde'), land: v('land'),
+    adr: { str: v('str'), plz: v('plz'), ort: v('ort') }, ...Object.fromEntries(KONTAKTE.map(([k]) => [k, { name: v(k + '-name'), tel: v(k + '-tel') }])) };
+}
+V.newcase = () => topbar('Neuer Einsatz', 'home') + `<main class="wrap">${caseForm(ui.prefill || {})}
+  <button class="btn pri big" data-act="createCase">Einsatz anlegen</button></main>`;
+V.edit = () => topbar('Einsatz bearbeiten', 'case') + `<main class="wrap">${caseForm(cur())}
+  <button class="btn pri big" data-act="saveCase">Änderungen speichern</button></main>`;
+
 function zustandCard(c, which) {
   const z = c.zustand[which]; const ok = zustandOk(z); const locked = !!c.closed?.at;
   const title = which === 'vorher' ? 'Kundenzustand vorher' : 'Kundenzustand nachher';
@@ -400,10 +485,8 @@ function zustandCard(c, which) {
 
 V.case = () => {
   const c = cur(); const sg = stage(c); const locked = !!c.closed?.at;
-  const pausen = c.times.pausen || []; const inPause = pausen.length && !pausen[pausen.length - 1].ende;
-  const pauseMs = pausen.reduce((s, p) => s + (p.ende ? p.ende - p.start : 0), 0);
   const done = c.devices.filter(d => devDone(c, d)).length, n = c.devices.length;
-  const unlocked = c.times.beginn && zustandOk(c.zustand.vorher);
+  const started = !!startOf(c);
   const st = (i, name, sub) => { const cls = sg > i ? 'done' : sg === i ? 'now' : 'lock';
     return `<button class="stage ${cls}" ${cls === 'lock' ? 'disabled' : ''} data-act="${i === 1 ? 'noop' : i === 2 ? 'goUe' : 'goSign'}"><b>${cls === 'lock' ? ICON.lock + ' ' : cls === 'done' ? '✓ ' : ''}${name}</b><span>${sub}</span></button>`; };
   const q = ui.search.trim(), qd = digits(q);
@@ -413,14 +496,14 @@ V.case = () => {
   if (ui.filter === 'probleme') devs = devs.filter(d => devDone(c, d) && devStatus(c, d) !== 'ok');
   const groups = {};
   const byLine = ui.group === 'linie';
-  const keyOf = d => byLine ? (d.linie || '~') : (c.art === 'wk' ? d.fam : 'alle');
+  const keyOf = d => byLine ? (d.linie || '~') : (mitFam(c) ? d.fam : 'alle');
   devs.forEach(d => { const k = keyOf(d); (groups[k] = groups[k] || []).push(d); });
   const famOrder = [...(c.checklist.families || []).map(f => f.id), c.checklist.fallback?.id, 'alle'];
   const sortKeys = byLine ? (a, b) => (a === '~') - (b === '~') || a.localeCompare(b, 'de', { numeric: true }) : (a, b) => famOrder.indexOf(a) - famOrder.indexOf(b);
   const rows = Object.keys(groups).sort(sortKeys).map(k => {
     const all = c.devices.filter(d => keyOf(d) === k);
     const name = byLine ? (k === '~' ? 'Noch keiner Linie zugeordnet' : k) : (famObj(c, k)?.name || k);
-    const head = (byLine || c.art === 'wk') ? `<div class="lbl" style="margin:12px 0 2px">${esc(name)} · ${all.filter(d => devDone(c, d)).length} / ${all.length} erledigt</div>` : '';
+    const head = (byLine || mitFam(c)) ? `<div class="lbl" style="margin:12px 0 2px">${esc(name)} · ${all.filter(d => devDone(c, d)).length} / ${all.length} erledigt</div>` : '';
     return head + groups[k].map(d => {
       const s = devStatus(c, d); const sel = ui.selected.has(d.id);
       return `<div class="dev">${ui.selecting ? `<button class="cb ${sel ? 'on' : ''}" data-act="sel" data-id="${d.id}" aria-label="auswählen">${sel ? '<span style="color:#111">' + ICON.check + '</span>' : ''}</button>` : ''}
@@ -430,20 +513,17 @@ V.case = () => {
   const nextHint = !n ? 'Noch keine Geräte' : done < n ? `Noch ${n - done} Gerät${n - done === 1 ? '' : 'e'} offen` : 'Noch: Kundenzustand nachher';
   return topbar(c.kunde || 'Einsatz', 'home') + `<main class="wrap">
     ${bkBanner()}
-    <div class="card stack"><div class="row"><div class="grow"><h2>${esc(c.kunde || 'Kunde noch offen')}</h2><div class="small muted">${[c.land, c.adresse, c.ap].filter(Boolean).map(esc).join(' · ')}</div></div><span class="badge b-open">${esc(c.parent || 'ohne Parent-Case')}</span></div>
-      <div class="small muted">${ARTEN[c.art].name}</div></div>
-    <div class="card"><div class="lbl">Zeiten · automatisch erfasst</div><div class="times">
-      ${timeTile(c, 'ankunft', 'Ankunft')}${timeTile(c, 'beginn', 'Arbeitsbeginn')}
-      <div class="time"><span class="k">Pausen</span><span class="v">${pausen.length ? fmtDur(pauseMs) : '–'}</span>${c.times.beginn && !locked && !c.times.ende ? `<button class="btn ${inPause ? 'warn' : 'sec'}" data-act="pause">${inPause ? 'Pause beenden' : 'Pause starten'}</button>` : ''}</div>
-      ${timeTile(c, 'ende', 'Arbeitsende')}</div></div>
-    ${c.times.beginn ? zustandCard(c, 'vorher') : ''}
+    <div class="card stack"><div class="row" style="align-items:flex-start"><div class="grow"><h2>${esc(c.kunde || 'Kunde noch offen')}</h2><div class="small muted">${[...addrLines(c), c.land].filter(Boolean).map(esc).join(', ')}</div>
+        <div class="small muted">${[ARTEN[c.art].name, c.parent || 'ohne Parent-Case', c.woche ? kwLabel(c.woche) : ''].filter(Boolean).map(esc).join(' · ')}</div></div>${locked ? '' : '<button class="btn sec" data-act="go" data-view="edit">Bearbeiten</button>'}</div>
+      ${kontaktHtml(c)}</div>
+    ${started ? zustandCard(c, 'vorher') : `<div class="card stack"><button class="btn pri big" data-act="startCase">Beim Kunden angekommen – Einsatz starten</button><div class="small muted">Danach: Kundenzustand fotografieren, dann sind die Checklisten frei. Die Geräteliste kannst du jetzt schon laden.</div></div>`}
     <div class="stages">${st(1, 'Geräte', `${done} / ${n} erledigt`)}${st(2, 'Übergabe-Check', sg >= 2 ? (c.ue?.doneAt ? 'erledigt' : 'jetzt dran') : 'nach allen Geräten')}${st(3, 'Abschluss', sg >= 3 ? (c.closed?.at ? 'erledigt' : 'jetzt dran') : 'nach Übergabe')}</div>
     ${locked ? `<button class="btn ok big" data-act="go" data-view="done">Bericht &amp; CE-Übertragung</button>` : ''}
     <div class="card stack">
       <div class="row"><h2 class="grow">Geräte</h2>${locked ? '' : `<button class="btn sec small" data-act="addDev">+ Gerät</button>`}</div>
-      ${!unlocked && !locked ? `<div class="lockinfo">${ICON.lock}<span>Checklisten sind gesperrt, bis „Angekommen“, „Arbeit beginnen“ und das Foto vom Kundenzustand vorher erledigt sind.</span></div>` : ''}
+      ${!unlocked(c) && !locked ? `<div class="lockinfo">${ICON.lock}<span>Checklisten sind gesperrt, bis der Einsatz gestartet und der Kundenzustand vorher fotografiert ist.</span></div>` : ''}
       ${n ? `<div class="progress"><i style="width:${Math.round(done / n * 100)}%"></i></div>` : ''}
-      ${n === 0 ? `<div class="stack"><div class="muted small">${c.art === 'wk' ? 'Lade die Geräteliste aus CE (Excel, unbearbeitet) oder füg Geräte einzeln hinzu.' : 'Füg das Gerät mit „+ Gerät“ hinzu.'}</div>
+      ${n === 0 ? `<div class="stack"><div class="muted small">${mitFam(c) ? 'Lade die Geräteliste aus CE (Excel, unbearbeitet) oder füg Geräte einzeln hinzu.' : 'Füg das Gerät mit „+ Gerät“ hinzu.'}</div>
         <label class="btn pri">CE-Geräteliste importieren (Excel)<input type="file" accept=".xlsx,.csv,text/csv" data-import hidden></label></div>` : `
       <div class="search">${ICON.search}<input inputmode="numeric" placeholder="Ziffern der Seriennummer, z. B. 0091 oder 580" data-bind="search" value="${esc(ui.search)}"></div>
       <div class="row wrap-r"><span class="small muted">Ansicht:</span>${[['typ', 'nach Typ'], ['linie', 'nach Linie']].map(([g, l]) => `<button class="chip ${ui.group === g ? 'on' : ''}" data-act="group" data-g="${g}">${l}</button>`).join('')}</div>
@@ -455,10 +535,10 @@ V.case = () => {
       <div id="devlist">${rows || '<div class="muted small">Keine Treffer.</div>'}</div>`}
     </div>
     ${n ? (() => { const fams = [...new Set(c.devices.map(d => d.fam))];
-      return `<div class="card stack"><div class="row"><h2 class="grow">Nächste Kalibrierung</h2></div>
+      return `<div class="card stack"><div class="row"><h2 class="grow">${ARTEN[c.art].next}</h2></div>
       <div class="small muted">Steht bei jedem Gerät im Bericht. Wird für ${esc(c.kunde || 'diesen Kunden')} gemerkt.</div>
       <div class="row wrap-r"><b class="grow">Standard</b>${ivSelect('def', c.intervals?.def ?? 12, locked)}</div>
-      ${c.art === 'wk' ? fams.map(f => `<div class="row wrap-r"><span class="grow">${esc(famObj(c, f)?.name || f)}</span>${ivSelect('fam:' + f, c.intervals?.byFam?.[f], locked, 'wie Standard')}</div>`).join('') : ''}</div>`; })() : ''}
+      ${mitFam(c) ? fams.map(f => `<div class="row wrap-r"><span class="grow">${esc(famObj(c, f)?.name || f)}</span>${ivSelect('fam:' + f, c.intervals?.byFam?.[f], locked, 'wie Standard')}</div>`).join('') : ''}</div>`; })() : ''}
     ${c.devices.length && c.devices.every(d => devDone(c, d)) ? zustandCard(c, 'nachher') : ''}
     ${locked ? '' : `<button class="btn ghost" style="color:var(--bad)" data-act="delCase">Einsatz löschen</button>`}
   </main>
@@ -517,7 +597,7 @@ V.device = () => {
   const idx = steps.findIndex(s => !d.ans[s.id]?.doneAt);
   const pills = steps.map((s, i) => `<span class="pill ${d.ans[s.id]?.doneAt ? 'done' : i === idx ? 'now' : ''}"></span>`).join('');
   const lastDone = idx === -1 ? steps.length - 1 : idx - 1;
-  const fam = c.art === 'wk' ? famObj(c, d.fam).name : ARTEN[c.art].name;
+  const fam = mitFam(c) ? famObj(c, d.fam).name : ARTEN[c.art].name;
   const nextPhotoStep = idx === -1 ? -1 : steps.findIndex((s, i) => i >= idx && !d.ans[s.id]?.doneAt && ((s.photo && (d.ans[s.id]?.photos || []).length < s.photo && !d.ans[s.id]?.noPhoto?.on) || s.type === 'parts'));
   const allOkLabel = nextPhotoStep === idx ? '' : nextPhotoStep > idx ? `Alles OK bis Schritt ${nextPhotoStep + 1} (${steps[nextPhotoStep].type === 'parts' ? 'Teile' : 'Foto'})` : 'Alles OK';
   const cards = steps.map((s, i) => {
@@ -541,7 +621,7 @@ V.device = () => {
   return topbar(`SN ${d.sn}`, 'case') + `<main class="wrap">
     <div class="card stack"><div class="row"><div class="grow"><h2>${esc(d.sn)}</h2><div class="small muted">${esc(d.typ || '')}${d.child ? ' · Child-Case ' + esc(d.child) : ''}</div></div><span class="badge b-run">${esc(fam)}</span></div>
       ${locked ? (d.linie ? `<div class="small muted">${esc(d.linie)}</div>` : '') : `<div class="row wrap-r"><span class="small muted">Linie:</span>${[...new Set(c.devices.map(x => x.linie).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de', { numeric: true })).map(l => `<button class="chip ${d.linie === l ? 'on' : ''}" data-act="setLinie" data-v="${esc(l)}">${esc(l)}</button>`).join('')}<button class="chip" data-act="newLinie">+ Linie</button></div>`}
-      <div class="row wrap-r"><span class="small muted grow">Nächste Kalibrierung: <b style="color:var(--text)">${nextDue(c, d)}</b> (${intervalFor(c, d)} Monate)</span>${ivSelect('dev', d.interval, locked, 'wie Gerätetyp (' + famInterval(c, d.fam) + ')')}</div>
+      <div class="row wrap-r"><span class="small muted grow">${ARTEN[c.art].next}: <b style="color:var(--text)">${nextDue(c, d)}</b> (${intervalFor(c, d)} Monate)</span>${ivSelect('dev', d.interval, locked, 'wie Gerätetyp (' + famInterval(c, d.fam) + ')')}</div>
       <div class="pills">${pills}</div><div class="small muted">${idx === -1 ? 'Alle Schritte erledigt' : `Schritt ${idx + 1} von ${steps.length}`}</div>
       ${idx !== -1 && !locked && allOkLabel ? `<button class="btn ok big" data-act="allOk">${ICON.check} ${allOkLabel}</button>` : ''}</div>
     ${d.bulk ? `<div class="lockinfo">${ICON.lock}<span>Per Sammel-Abschluss „Alles OK“ erledigt (${fmtDT(d.bulk)}). Steht so im Bericht.</span></div>` : ''}
@@ -574,17 +654,15 @@ V.ue = () => {
 function counts(c) { const r = { ok: 0, note: 0, fail: 0 }; c.devices.forEach(d => r[devStatus(c, d)] = (r[devStatus(c, d)] || 0) + 1); return r; }
 
 V.sign = () => {
-  const c = cur(); const k = counts(c); const needEnd = !c.times.ende;
+  const c = cur(); const k = counts(c);
   if (c.closed?.at) return V.done();
   return topbar('Abschluss', 'case') + `<main class="wrap">
     <div><h1>Einsatz abschließen</h1><div class="muted small">Danach ist der Bericht gesperrt. Korrekturen gehen nur noch als Nachtrag.</div></div>
     <div class="card stack"><div class="lbl">Zusammenfassung</div>
       <div class="grid3"><div class="val ok" style="outline:0"><b>${k.ok}</b><small>OK</small></div><div class="val" style="background:var(--warnbg)"><b style="color:var(--warnfg)">${k.note}</b><small>OK mit Hinweis</small></div><div class="val bad" style="outline:0"><b>${k.fail}</b><small>nicht bestanden</small></div></div>
-      <div class="small">Ankunft ${fmtT(tv(c.times.ankunft))} · Arbeit ${fmtT(tv(c.times.beginn))}–${fmtT(tv(c.times.ende))} · Arbeitszeit <b>${fmtDur(workMs(c))}</b></div>
       <div class="quote small">${esc(ueSentence(c))}</div></div>
-    ${needEnd ? `<div class="card stack"><div class="lockinfo">${ICON.lock}<span>Vor dem Abschluss muss das Arbeitsende gestempelt sein.</span></div><button class="btn pri" data-act="stamp" data-k="ende">Arbeit jetzt beenden</button></div>` : ''}
   </main>
-  ${needEnd ? '' : `<div class="bar"><div class="in"><span class="hint muted small">Danach: PDF + CE-Übertragung</span><button class="btn ok" data-act="doClose">Einsatz abschließen</button></div></div>`}`;
+  <div class="bar"><div class="in"><span class="hint muted small">Danach: PDF + CE-Übertragung</span><button class="btn ok" data-act="doClose">Einsatz abschließen</button></div></div>`;
 };
 
 function copyField(label, text, id) {
@@ -615,7 +693,9 @@ V.done = () => {
 
 /* ------------------------------------------------------------ Render */
 function render() {
-  if (!['home', 'newcase', 'settings'].includes(ui.view) && (!cur() || cur().v !== 2)) ui.view = 'home';
+  if (!TABS[ui.view] && ui.view !== 'newcase' && (!cur() || cur().v !== 2)) ui.view = 'home';
+  if (ui.view === 'edit' && cur().closed?.at) ui.view = 'case';
+  if (TABS[ui.view]) ui.tab = ui.view;
   if (ui.view === 'device' && !curDev()) ui.view = 'case';
   $('#app').innerHTML = V[ui.view]();
 }
@@ -643,28 +723,29 @@ function newDevice(c, sn, typ, child) { return { id: uid(), sn, typ, fam: family
 
 const ACT = {
   noop() { },
-  go(ds) { if (ds.view === 'case') ui.devId = null; go(ds.view); },
+  go(ds) { if (ds.view === 'case') ui.devId = null; if (TABS[ds.view]) ui.search = ''; go(ds.view); },
   open(ds) { ui.caseId = ds.id; ui.search = ''; ui.filter = 'alle'; ui.selecting = false; ui.selected.clear(); go('case'); },
   async delOld(ds) { if (!confirm('Testeinsatz aus Version 0.1 löschen?')) return; for (const p of await DB.all('photos')) if (p.caseId === ds.id) await DB.del('photos', p.id); await DB.del('cases', ds.id); cases = cases.filter(x => x.id !== ds.id); render(); },
   pickArt(ds) { document.querySelectorAll('#nc-art .chip').forEach(b => b.classList.toggle('on', b.dataset.k === ds.k)); },
+  newCase(ds) { const k = ds.id && kundenListe().find(k => k.list[0].id === ds.id); ui.prefill = k ? { kunde: k.kunde, land: k.land, adr: k.adr, kontakt: k.kontakt, resp: k.resp } : null; go('newcase'); },
   async createCase() {
-    const c = { v: 2, id: uid(), createdAt: Date.now(), art: document.querySelector('#nc-art .chip.on').dataset.k,
-      parent: $('#nc-parent').value.trim(), kunde: $('#nc-kunde').value.trim(), land: $('#nc-land').value.trim(), ap: $('#nc-ap').value.trim(), adresse: $('#nc-adr').value.trim(),
-      checklist: clone(CHECKLIST), times: { pausen: [] }, zustand: { vorher: {}, nachher: {} }, devices: [], ue: {}, closed: null, korrekturen: [], nachtraege: [], intervals: loadIntervals(kundeOf()) };
-    cases.push(c); await save(c, true); ui.caseId = c.id; go('case');
+    const f = readForm();
+    const c = { v: 2, id: uid(), createdAt: Date.now(), ...f, checklist: clone(CHECKLIST), times: {}, zustand: { vorher: {}, nachher: {} }, devices: [], ue: {}, closed: null, korrekturen: [], nachtraege: [], intervals: loadIntervals(f.kunde, f.art) };
+    cases.push(c); await save(c, true); ui.caseId = c.id; ui.search = ''; ui.filter = 'alle'; go('case');
   },
-  stamp(ds) { cur().times[ds.k] = { t: Date.now() }; save(); render(); },
-  pause() { const p = cur().times.pausen; const l = p[p.length - 1]; if (l && !l.ende) l.ende = Date.now(); else p.push({ start: Date.now() }); save(); render(); },
-  async korr(ds) {
-    const c = cur(); const t = c.times[ds.k];
-    const r = await modal(`<h2>Zeit korrigieren</h2><div class="small muted">Erfasst: ${fmtT(t.t)}. Die erfasste Zeit bleibt erhalten und steht mit Grund im Bericht.</div>
-      <label class="field">Neue Uhrzeit<input class="inp" type="time" name="time" value="${fmtT(tv(t))}"></label>
-      <label class="field">Grund (Pflicht)<input class="inp" name="grund" placeholder="z. B. Knopf vergessen"></label>
-      <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok" data-req="time,grund">Speichern</button></div>`);
-    if (!r) return;
-    const [h, m] = r.time.split(':').map(Number); const d = new Date(t.t); d.setHours(h, m, 0, 0);
-    t.korr = d.getTime(); t.grund = r.grund.trim(); c.korrekturen.push({ at: Date.now(), feld: ds.k, von: t.t, auf: t.korr, grund: t.grund }); save(); render();
+  async saveCase() {
+    const c = cur(), f = readForm(), artNeu = f.art !== c.art;
+    if (artNeu && c.devices.some(d => devStarted(c, d))) {
+      const r = await modal(`<h2>Einsatzart ändern?</h2><div>Es gibt schon bearbeitete Geräte. „${ARTEN[f.art].name}“ hat andere Prüfschritte: Gleiche Schritte bleiben erledigt, neue kommen offen dazu, weggefallene stehen nicht mehr im Bericht. Wechselst du zurück, sind sie wieder da.</div>
+        <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok">Ändern</button></div>`);
+      if (!r) return;
+    }
+    if ((f.kunde && !c.kunde) || (f.art === 'w') !== (c.art === 'w')) c.intervals = loadIntervals(f.kunde, f.art);
+    if (artNeu) { delete c.ue.doneAt; c.devices.forEach(d => delete d.pass); }
+    Object.assign(c, f); delete c.adresse; delete c.ap;
+    await save(c, true); go('case'); toast('Gespeichert');
   },
+  startCase() { const c = cur(); c.startedAt = Date.now(); save(); render(); },
   async addDev() {
     const c = cur();
     const known = [...new Set([...c.devices.map(d => d.typ), ...(c.checklist.families || []).map(f => f.match?.[0])].filter(Boolean))];
@@ -709,7 +790,7 @@ const ACT = {
   },
   openDev(ds) {
     const c = cur();
-    if (!c.closed?.at && !(c.times.beginn && zustandOk(c.zustand.vorher))) { toast('Erst „Angekommen“, „Arbeit beginnen“ und Foto „Kundenzustand vorher“'); return; }
+    if (!c.closed?.at && !unlocked(c)) { toast('Erst „Einsatz starten“ und Foto „Kundenzustand vorher“'); return; }
     if (ui.selecting) { ACT.sel(ds); return; }
     ui.devId = ds.id; const d = curDev(); if (!d.linie && c.lastLinie && !c.closed?.at) { d.linie = c.lastLinie; save(); }
     ui.search = ''; go('device');
@@ -770,7 +851,7 @@ const ACT = {
       <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok">Datei speichern</button></div>`);
     const d = new Date(b.at), name = `ServiceNotes-Sicherung_${fmtD(b.at).split('.').reverse().join('-')}_${pad(d.getHours())}${pad(d.getMinutes())}.zip`;
     if (!r || !(await shareFile(b.blob, name, 'application/zip'))) { toast('Nicht gesichert'); return; }
-    bk = { at: b.at, cases: b.cases, photos: b.photos, dirtySince: cases.some(c => (c.updatedAt || 0) > b.at) ? Date.now() : null }; saveBk();
+    bk = { at: b.at, cases: b.cases, photos: b.photos, dirtySince: cases.some(c => stand(c) > b.at) ? Date.now() : null }; saveBk();
     render(); toast('Sicherung gemacht');
   },
   async pdf() { try { const blob = await buildPdf(cur()); await shareFile(blob, pdfName(cur()), 'application/pdf'); } catch (e) { console.error(e); alert('PDF-Fehler: ' + e.message); } },
@@ -792,7 +873,7 @@ const ACT = {
       <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn bad" data-m="ok">Endgültig löschen</button></div>`);
     if (!r) return;
     for (const p of await DB.all('photos')) if (p.caseId === c.id) await DB.del('photos', p.id);
-    await DB.del('cases', c.id); cases = cases.filter(x => x.id !== c.id); go('home');
+    await DB.del('cases', c.id); cases = cases.filter(x => x.id !== c.id); go(ui.tab);
   }
 };
 function scrollToNow() { const el = document.querySelector('.step-now') || document.querySelector('main .card:last-of-type'); el && el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
@@ -823,6 +904,11 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-act]
 document.addEventListener('input', e => { const el = e.target; if (el.dataset.bind) setBind(el.dataset.bind, el.value, el); });
 document.addEventListener('change', async e => {
   const el = e.target;
+  if (el.dataset.kunde !== undefined) {
+    const k = kundenListe().find(k => k.kunde.toLowerCase() === el.value.trim().toLowerCase()); if (!k) return;
+    const set = (id, v) => { const i = $('#nc-' + id); if (v && !i.value.trim()) i.value = v; };
+    ['str', 'plz', 'ort'].forEach(f => set(f, k.adr?.[f])); set('land', k.land); KONTAKTE.forEach(([n]) => ['name', 'tel'].forEach(f => set(`${n}-${f}`, k[n]?.[f]))); return;
+  }
   if (el.dataset.iv) {
     const c = cur(), v = el.value === '' ? null : +el.value; c.intervals = c.intervals || { def: 12, byFam: {} };
     if (el.dataset.iv === 'def') c.intervals.def = v ?? 12;
@@ -840,7 +926,7 @@ document.addEventListener('change', async e => {
     try {
       const res = await importCE(el.files[0]); const c = cur(); let added = 0;
       res.devices.forEach(r => { if (r.sn && !c.devices.some(d => d.sn === r.sn)) { c.devices.push(newDevice(c, r.sn, r.typ, r.child)); added++; } });
-      if (!c.kunde && res.kunde) { c.kunde = res.kunde; c.intervals = loadIntervals(c.kunde); } if (!c.land && res.land) c.land = res.land;
+      if (!c.kunde && res.kunde) { c.kunde = res.kunde; c.intervals = loadIntervals(c.kunde, c.art); } if (!c.land && res.land) c.land = res.land;
       save(); render(); toast(`${added} Geräte importiert`);
     } catch (err) { alert('Import fehlgeschlagen: ' + err.message); }
   }
@@ -918,7 +1004,7 @@ async function shareFile(blob, name, type) {
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
   return true;
 }
-const pdfName = c => `ServiceNotes_${(c.parent || c.kunde || 'Einsatz').replace(/[^\wäöüÄÖÜß-]/g, '_')}_${fmtD(c.createdAt).split('.').reverse().join('-')}.pdf`;
+const pdfName = c => `ServiceNotes_${(c.parent || c.kunde || 'Einsatz').replace(/[^\wäöüÄÖÜß-]/g, '_')}_${fmtD(startOf(c) || c.createdAt).split('.').reverse().join('-')}.pdf`;
 function buildCsv(c) {
   const rows = [['Child-Case', 'Seriennummer', 'Typ', 'Ergebnis', 'Flow', 'Description of Problem', 'Cause of Problem', 'Solution of Problem', 'Ersatz-/Wartungsteile']];
   c.devices.forEach(d => rows.push([d.child, d.sn, d.typ, STATUS[devStatus(c, d)][0], flowOf(c, d), d.ce?.desc || '', d.ce?.cause || '', d.ce?.sol || '', partsTxt(partsOf(c, d))]));
@@ -927,7 +1013,8 @@ function buildCsv(c) {
 
 /* ------------------------------------------------------------ PDF (Design D: Deckblatt + Linien, Liste, Gerätekarten) */
 async function docId(c) {
-  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(c)));
+  const { reise, reiseAt, ...rest } = c;   // Reisezeiten gehören nicht zum Bericht
+  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(rest)));
   return [...new Uint8Array(h)].slice(0, 6).map(b => b.toString(16).padStart(2, '0')).join('').toUpperCase().match(/.{4}/g).join('-');
 }
 const W1252 = '€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ';
@@ -943,7 +1030,7 @@ function devFinding(c, d) {
   stepsFor(c, d).filter(s => d.ans[s.id]?.noPhoto?.on).forEach(s => parts.push(`Kein Foto bei „${s.q}“ (${d.ans[s.id].noPhoto.reason})`));
   return parts.join('. ');
 }
-const needsBigCard = (c, d) => devStatus(c, d) !== 'ok' || (c.art === 'wk' && famObj(c, d.fam)?.detail) || c.art !== 'wk';
+const needsBigCard = (c, d) => devStatus(c, d) !== 'ok' || (mitFam(c) && famObj(c, d.fam)?.detail) || !mitFam(c);
 
 async function buildPdf(c) {
   const pass1 = await renderPdf(c, null);          // Probelauf: ermittelt die Seitenzahlen der Gerätekarten
@@ -954,7 +1041,7 @@ async function renderPdf(c, pageRef) {
   const dry = !pageRef;
   const { PDFDocument, StandardFonts, rgb } = PDFLib;
   const doc = await PDFDocument.create();
-  doc.setTitle(`Wartung & Kalibrierung ${c.kunde || ''} ${c.parent || ''}`); doc.setCreator('ServiceNotes ' + APP_VERSION); doc.setProducer('ServiceNotes');
+  doc.setTitle(`${ARTEN[c.art].name} ${c.kunde || ''} ${c.parent || ''}`); doc.setCreator('ServiceNotes ' + APP_VERSION); doc.setProducer('ServiceNotes');
   const F = await doc.embedFont(StandardFonts.Helvetica), FB = await doc.embedFont(StandardFonts.HelveticaBold);
   const A4 = [595.28, 841.89], M = 40, CW = A4[0] - 2 * M, BOT = 46;
   const hex = h => rgb(parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255);
@@ -962,7 +1049,7 @@ async function renderPdf(c, pageRef) {
   const STC = { ok: C.k, note: C.y, fail: C.red };
   const STL = { ok: 'Bestanden', note: 'Bestanden mit Hinweis', fail: 'Nicht bestanden' };
   const pageOf = {}; let page, y;
-  const dates = [...new Set([c.createdAt, tv(c.times.ankunft), c.closed?.at].filter(Boolean).map(fmtD))];
+  const dates = [...new Set([...(c.startedAt ? [c.startedAt] : [c.createdAt, tv(c.times.ankunft)]), c.closed?.at].filter(Boolean).map(fmtD))];
   const dateStr = dates.length > 1 ? `${dates[0]} – ${dates[dates.length - 1]}` : dates[0];
   const brand = (settings.firma || 'SIKORA').toUpperCase();
 
@@ -1002,13 +1089,13 @@ async function renderPdf(c, pageRef) {
   const sectionTitle = (t) => { T(t, M, y - 13, { b: true, s: 13 }); y -= 24; };
 
   const k = counts(c); const devs = c.devices;
-  const groupKey = d => d.linie || (c.art === 'wk' ? famObj(c, d.fam)?.name : 'Geräte') || 'Geräte';
+  const groupKey = d => d.linie || (mitFam(c) ? famObj(c, d.fam)?.name : 'Geräte') || 'Geräte';
   const hasLines = devs.some(d => d.linie);
   const groups = []; devs.forEach(d => { const g = hasLines ? (d.linie || 'Ohne Linie') : groupKey(d); let e = groups.find(x => x.name === g); if (!e) groups.push(e = { name: g, devs: [] }); e.devs.push(d); });
   groups.sort((a, b) => (a.name === 'Ohne Linie') - (b.name === 'Ohne Linie') || (hasLines ? a.name.localeCompare(b.name, 'de', { numeric: true }) : 0));
   const ordered = groups.flatMap(g => g.devs); const num = new Map(ordered.map((d, i) => [d.id, String(i + 1).padStart(2, '0')]));
   const pRef = d => pageRef?.[d.id] ? `S. ${pageRef[d.id]}` : '';
-  const SUB1 = ARTEN[c.art].name === 'Wartung & Kalibrierung' ? 'Wartungs- und Kalibrierbericht' : ARTEN[c.art].name;
+  const SUB1 = ARTEN[c.art].bericht;
 
   /* ---------- Seite 1: Deckblatt */
   newPage(SUB1);
@@ -1021,8 +1108,8 @@ async function renderPdf(c, pageRef) {
   // Infobox
   const colW = (CW - 32) / 3; const u = c.ue || {};
   const infoCols = [
-    ['KUNDE', [[c.kunde || '–', true], [c.adresse], [c.land], [c.ap ? 'Ansprechpartner: ' + c.ap : '']]],
-    ['EINSATZ', [[ARTEN[c.art].name], [dateStr], [`Ankunft ${fmtT(tv(c.times.ankunft))} · Ende ${fmtT(tv(c.times.ende))}`], ['Techniker: ' + (settings.name || '–')]]],
+    ['KUNDE', [[c.kunde || '–', true], ...addrLines(c).map(l => [l]), [c.land], ...(c.ap ? [['Ansprechpartner: ' + c.ap]] : KONTAKTE.filter(([k]) => c[k]?.name).map(([k, l]) => [`${l}: ${c[k].name}`]))]],
+    ['EINSATZ', [[ARTEN[c.art].name], [dateStr], [c.times.ende ? `Ankunft ${fmtT(tv(c.times.ankunft))} · Ende ${fmtT(tv(c.times.ende))}` : ''], ['Techniker: ' + (settings.name || '–')]]],
     ['ÜBERGABE', [[u.funk === 'ja' ? 'Funktionstest durchgeführt' : 'Kein Funktionstest: ' + (u.funkText || '')], [u.prod === 'ja' ? 'Test unter Produktionsbedingungen: Ja' : 'Test unter Produktionsbedingungen: Nein'], ...(u.prod === 'nein' ? [['Grund: ' + (u.prodReason === 'Sonstiges' ? u.prodText : u.prodReason)], ['Ersatzweise: ' + (u.ersatz || '')]] : []), ['Kundenzustand vorher / nachher dokumentiert']]]];
   const infoLines = infoCols.map(([, ls]) => ls.filter(l => l[0]).flatMap(([t, b]) => wrap(t, b ? FB : F, b ? 10.5 : 8.5, colW).map(w => [w, b])));
   const ih = 30 + Math.max(...infoLines.map(l => l.length)) * 12.5;
@@ -1127,7 +1214,7 @@ async function renderPdf(c, pageRef) {
     });
     y -= 6;
   }
-  y -= 6; ensure(14, SUBL); T('Messwerte und Prüfmittel stehen in den Kalibrier-Zertifikaten der jeweiligen Geräte.', M, y - 8, { s: 7.5, c: C.g }); y -= 16;
+  y -= 6; ensure(14, SUBL); if (c.art !== 'w') T('Messwerte und Prüfmittel stehen in den Kalibrier-Zertifikaten der jeweiligen Geräte.', M, y - 8, { s: 7.5, c: C.g }); y -= 16;
 
   /* ---------- Fotodokumentation der übrigen Geräte (kompaktes Raster) */
   const SUBF = 'Fotodokumentation';
@@ -1158,7 +1245,7 @@ async function renderPdf(c, pageRef) {
   const zn = [['Vorher', c.zustand.vorher], ['Nachher', c.zustand.nachher], ['Übergabe', u]].filter(([, z]) => !(z.photos || []).length && z.noPhoto?.on).map(([l, z]) => `${l}: kein Foto – ${z.noPhoto.reason}`);
   zn.forEach(t => { ensure(13, SUBU); T(t, M, y - 9, { s: 8.5, c: C.g }); y -= 13; });
   for (let i = 0; i < zs.length; i += 4) { ensure(100, SUBU); const w = (CW - 18) / 4; for (let j = 0; j < 4 && i + j < zs.length; j++) await photoBox(zs[i + j][0], M + j * (w + 6), y - 84, w, 84); y -= 92; }
-  const log = [...(c.korrekturen || []).map(x => `${fmtDT(x.at)} · Zeitkorrektur ${x.feld}: ${fmtT(x.von)} -> ${fmtT(x.auf)} (${x.grund})`), ...(c.nachtraege || []).map(n => `${fmtDT(n.at)} · Nachtrag: ${n.text}`)];
+  const log = [...(c.times.ende ? c.korrekturen || [] : []).map(x => `${fmtDT(x.at)} · Zeitkorrektur ${x.feld}: ${fmtT(x.von)} -> ${fmtT(x.auf)} (${x.grund})`), ...(c.nachtraege || []).map(n => `${fmtDT(n.at)} · Nachtrag: ${n.text}`)];
   if (log.length) { y -= 8; ensure(40, SUBU); sectionTitle('Änderungsprotokoll'); log.forEach(l => wrap(l, F, 8.5, CW).forEach(w => { ensure(12, SUBU); T(w, M, y - 9, { s: 8.5 }); y -= 12; })); }
 
   /* ---------- Fußzeilen */
@@ -1177,6 +1264,7 @@ async function renderPdf(c, pageRef) {
   try { await DB.open(); cases = await DB.all('cases'); await loadPhotos(); if (!bk.at && !bk.dirtySince && cases.length) { bk.dirtySince = Math.min(...cases.map(c => c.createdAt || Date.now())); saveBk(); } if (navigator.storage?.persist) navigator.storage.persist(); }
   catch (e) { $('#app').innerHTML = `<div class="boot">Speicher nicht verfügbar: ${esc(e.message)}<br>Bitte nicht im privaten Modus öffnen.</div>`; return; }
   render();
-  window.addEventListener('online', render); window.addEventListener('offline', render);
+  const net = () => { const n = document.querySelector('.top .net'); if (n) { n.classList.toggle('on', navigator.onLine); n.querySelector('span').textContent = navigator.onLine ? 'Online' : 'Offline'; } };
+  window.addEventListener('online', net); window.addEventListener('offline', net);
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => { });
 })();
