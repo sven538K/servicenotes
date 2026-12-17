@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.5.1';
+const APP_VERSION = '0.6.0';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -21,6 +21,11 @@ const monday = s => addDays(s, -((dayOf(s).getDay() + 6) % 7));
 function kwOf(mon) { const y = dayOf(addDays(mon, 3)).getFullYear(); return { y, kw: 1 + Math.round((dayOf(mon) - dayOf(monday(`${y}-01-04`))) / 6048e5) }; }
 const dm = s => `${s.slice(8)}.${s.slice(5, 7)}.`;
 const kwName = mon => { const { y, kw } = kwOf(mon); return `KW ${kw}${y === kwOf(monday(today())).y ? '' : '/' + y}`; };
+// Termin eines Einsatzes: von/bis (Tage) und daraus woche (Montag). Bis v0.5 gab es nur die Woche.
+const terminEnde = c => c.bis || (c.woche ? addDays(c.woche, 6) : '');
+const terminKey = c => c.von || c.woche || '9';
+const kwSpan = (von, bis) => { const a = monday(von), b = monday(bis); return a === b ? kwName(a) : `KW ${kwOf(a).kw}–${kwOf(b).kw}`; };
+const terminTxt = c => c.von ? `${c.von === c.bis ? `${wtag(c.von)} ${dm(c.von)}` : `${wtag(c.von)} ${dm(c.von)} – ${wtag(c.bis)} ${dm(c.bis)}`} · ${kwSpan(c.von, c.bis)}` : c.woche ? kwLabel(c.woche) : '';
 const kwLabel = mon => `${kwName(mon)} · ${dm(mon)}–${dm(addDays(mon, 6))}`;
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 const digits = s => String(s || '').replace(/\D/g, '');
@@ -116,7 +121,7 @@ const PROD_REASONS = ['Keine Produktion am Einsatztag', 'Produktionsmaterial feh
 /* ------------------------------------------------------------ Zustand */
 let cases = [];
 const photoURL = new Map(), photoMeta = new Map();
-const ui = { view: 'home', tab: 'home', prefill: null, caseId: null, devId: null, search: '', filter: 'alle', group: 'typ', selecting: false, selected: new Set() };
+const ui = { view: 'home', tab: 'home', prefill: null, caseId: null, devId: null, search: '', filter: 'alle', group: 'typ', ctab: 'dev', dtab: 'check', rtab: 'bericht', ce: 'desc', kunde: '', selecting: false, selected: new Set() };
 const settings = JSON.parse(localStorage.getItem('sn-settings') || '{"name":"","firma":""}');
 const cur = () => cases.find(c => c.id === ui.caseId);
 const curDev = () => cur()?.devices.find(d => d.id === ui.devId);
@@ -150,9 +155,7 @@ function photoRefs(o, out = new Set()) {
 }
 function bkBanner() {
   if (!bkDue()) return '';
-  return `<div class="card stack" style="outline:2px solid var(--warn)"><div class="row" style="color:var(--warnfg)">${ICON.warn}<b class="grow">Datensicherung fällig</b></div>
-    <div class="small">${bk.at ? `Letzte Sicherung: ${fmtDT(bk.at)}. Seitdem gibt es Änderungen, die nur auf diesem iPad liegen.` : 'Deine Einsätze wurden noch nie gesichert. Sie liegen nur auf diesem iPad.'}</div>
-    <button class="btn warn" data-act="backup">Jetzt sichern</button></div>`;
+  return `<div class="card row warnbox">${ICON.warn}<div class="grow"><b>Datensicherung fällig</b><div class="small">${bk.at ? `Zuletzt ${fmtDT(bk.at)}. Neuere Änderungen liegen nur auf diesem iPad.` : 'Noch nie gesichert. Alles liegt nur auf diesem iPad.'}</div></div><button class="btn warn" data-act="backup">Jetzt sichern</button></div>`;
 }
 function bkCard() {
   const st = bk.dirtySince ? '<span class="badge b-rep">Änderungen nicht gesichert</span>' : bk.at ? '<span class="badge b-ok">✓ alles gesichert</span>' : '';
@@ -332,7 +335,7 @@ const intervalFor = (c, d) => d.interval ?? famInterval(c, d.fam);
 const lastDone = d => Math.max(0, ...Object.values(d.ans).map(a => a.doneAt || 0));
 function nextDue(c, d) { const b = new Date(lastDone(d) || startOf(c) || Date.now()); b.setDate(1); b.setMonth(b.getMonth() + intervalFor(c, d)); return `${pad(b.getMonth() + 1)}/${b.getFullYear()}`; }
 const IV_OPTS = [1, 3, 6, 12, 18, 24, 36];
-const ivSelect = (key, val, locked, inherit) => `<select class="inp" style="min-height:44px;width:auto" data-iv="${key}" ${locked ? 'disabled' : ''}>${inherit ? `<option value="" ${val == null ? 'selected' : ''}>${inherit}</option>` : ''}${IV_OPTS.map(m => `<option value="${m}" ${val === m ? 'selected' : ''}>${m} Monat${m === 1 ? '' : 'e'}</option>`).join('')}</select>`;
+const ivSelect = (key, val, locked, inherit) => `<select class="inp auto" data-iv="${key}" ${locked ? 'disabled' : ''}>${inherit ? `<option value="" ${val == null ? 'selected' : ''}>${inherit}</option>` : ''}${IV_OPTS.map(m => `<option value="${m}" ${val === m ? 'selected' : ''}>${m} Monat${m === 1 ? '' : 'e'}</option>`).join('')}</select>`;
 const zustandOk = z => (z?.photos || []).length > 0 || (z?.noPhoto?.on && (z.noPhoto.reason || '').trim());
 function stage(c) {
   if (c.closed?.at) return 4;
@@ -385,7 +388,7 @@ async function addPhoto(file, label) {
   return id;
 }
 async function loadPhotos() { for (const p of await DB.all('photos')) { photoURL.set(p.id, URL.createObjectURL(p.blob)); photoMeta.set(p.id, { ts: p.ts, label: p.label }); } }
-function photoGrid(list, need, ctx, locked) {
+function photoGrid(list, need, ctx, locked, key) {
   const items = (list || []).map(id => `<div class="ph"><img src="${photoURL.get(id) || ''}" alt="Foto ${esc(photoMeta.get(id)?.label)}">${locked ? '' : `<button class="x" data-act="delPhoto" data-ctx="${ctx}" data-id="${id}" aria-label="Foto löschen">×</button>`}</div>`);
   if (!locked) {
     const missing = Math.max(0, need - (list || []).length);
@@ -394,10 +397,10 @@ function photoGrid(list, need, ctx, locked) {
       items.push(`<label class="slot ${req ? 'req' : ''}">${ICON.cam}${req ? 'Pflichtfoto' : 'weiteres Foto'}<input type="file" accept="image/*" capture="environment" data-photo="${ctx}"></label>`);
     }
   }
-  return `<div class="photos">${items.join('')}</div>`;
+  return key ? pg(key, items.join(''), 'photos') : `<div class="photos">${items.join('')}</div>`;
 }
 function noPhotoBox(obj, ctx) {
-  if (!obj?.on) return `<button class="btn ghost small" data-act="noPhoto" data-ctx="${ctx}">Foto nicht möglich?</button>`;
+  if (!obj?.on) return `<button class="btn ghost" data-act="noPhoto" data-ctx="${ctx}">Foto nicht möglich?</button>`;
   return `<div class="followup"><div class="h">Foto nicht möglich – wird im Bericht markiert</div>
     <label class="field">Warum? (Pflicht)<textarea class="inp" data-bind="${ctx}.noPhoto.reason" placeholder="z. B. Fotoverbot beim Kunden">${esc(obj.reason)}</textarea></label>
     <button class="btn sec" data-act="noPhoto" data-ctx="${ctx}">Doch ein Foto machen</button></div>`;
@@ -416,36 +419,39 @@ function ctxObj(ctx) {
 /* ------------------------------------------------------------ Views */
 // Hauptseiten haben links das Menü, Einsatz-Seiten einen Zurück-Knopf (zurück zur zuletzt benutzten Hauptseite)
 const TABS = { home: ['Übersicht', 'plan'], erledigt: ['Erledigt', 'done'], zeiten: ['Zeiten', 'clock'], kunden: ['Kunden', 'people'], settings: ['Einstellungen', 'gear'] };
-const topbar = (title, back) => `<header class="top">${back ? `<button class="back" data-act="go" data-view="${back === 'home' ? ui.tab : back}">‹ Zurück</button>` : ''}<div class="title">${esc(title)}</div>${netz()}</header>`;
+const topbar = (title, back) => `<header class="top"><div class="left">${back ? `<button class="back" data-act="go" data-view="${back === 'home' ? ui.tab : back}">‹ Zurück</button>` : ''}<div class="title">${esc(title)}</div></div><div class="brand">${logo()}</div>${netz()}</header>`;
+// Reiter innerhalb einer Seite. list = [[Schlüssel, Name]], act bekommt data-k
+const tabs = (act, list, on) => `<nav class="tabs">${list.map(([k, n]) => `<button class="${k === on ? 'on' : ''}" data-act="${act}" data-k="${k}">${n}</button>`).join('')}</nav>`;
+// Liste, die den freien Platz füllt und nur scrollt, wenn nicht alles passt. render() merkt sich die Stelle.
+const pg = (key, items, cls = '', show = '') => `<div class="pg ${cls}" data-pg="${key}" data-show="${show}">${items}</div>`;
 // Firmenlogo (optional) steckt in der privaten Checklisten-Datei, nie im öffentlichen Code. Nur Anzeige in der App, nicht im Bericht.
 const logo = () => /^data:image\/(png|jpeg);base64,[\w+/=]+$/.test(CHECKLIST.logo || '') ? `<img src="${CHECKLIST.logo}" alt="${esc(CHECKLIST.name)}">` : '';
 const netz = () => `<div class="net ${navigator.onLine ? 'on' : ''}"><i></i><span>${navigator.onLine ? 'Online' : 'Offline'}</span></div>`;
-const shell = html => `<header class="top"><div class="title">ServiceNotes</div><div class="brand">${logo()}</div>${netz()}</header>` + `<div class="shell"><nav class="side">${Object.entries(TABS).map(([k, [n, i]]) => `<button class="${ui.view === k ? 'on' : ''}" data-act="go" data-view="${k}">${ICON[i]}<span>${n}</span></button>`).join('')}</nav><main class="wrap">${html}</main></div>`;
+const shell = html => topbar('ServiceNotes') + `<div class="shell"><nav class="side">${Object.entries(TABS).map(([k, [n, i]]) => `<button class="${ui.tab === k ? 'on' : ''}" data-act="go" data-view="${k}">${ICON[i]}<span>${n}</span></button>`).join('')}</nav><main class="wrap">${html}</main></div>`;
 const V = {};
 
 function caseCard(c) {
   if (c.v !== 2) return `<div class="card case"><div class="main"><b>${esc(c.kunde)}</b><div class="small muted">Testeinsatz aus Version 0.1 – nicht mehr bearbeitbar</div></div><button class="btn sec small" data-act="delOld" data-id="${c.id}">Löschen</button></div>`;
   const ph = phase(c), n = c.devices.length, done = c.devices.filter(d => devDone(c, d)).length;
   const st = ph === 'done' ? `<span class="small muted">${fmtD(c.closed.at)}</span>` : ph === 'run' ? '<span class="badge b-run">In Arbeit</span>' : '<span class="badge b-open">Geplant</span>';
-  const info = [ortOf(c), ARTEN[c.art].name, ph === 'run' && n ? `${done}/${n} Geräte` : n ? nOf(n, 'Gerät', 'Geräte') : ''].filter(Boolean).map(esc).join(' · ');
+  const info = [ortOf(c), ARTEN[c.art].name, ph === 'run' && n ? `${done}/${n} Geräte` : n ? nOf(n, 'Gerät', 'Geräte') : '', ph === 'plan' && c.von ? terminTxt(c) : ''].filter(Boolean).map(esc).join(' · ');
   return `<div class="card case" data-act="open" data-id="${c.id}"><div class="main"><b>${esc(c.kunde || 'Kunde noch offen')}</b><div class="small muted">${info}</div><div class="small muted">${esc(c.parent || 'ohne Parent-Case')}</div></div>${st}</div>`;
 }
-const secHead = (t, cls = '') => `<h2 class="sec ${cls}">${t}</h2>`;
+const secHead = (t, cls = '') => `<h2 class="sechead ${cls}">${t}</h2>`;
 
 // Übersicht: nur was läuft und was ansteht. Erledigtes liegt unter „Erledigt“.
 V.home = () => {
   const v2 = cases.filter(c => c.v === 2), old = cases.filter(c => c.v !== 2);
   const run = v2.filter(c => phase(c) === 'run').sort((a, b) => (startOf(b) || b.createdAt) - (startOf(a) || a.createdAt));
-  const plan = v2.filter(c => phase(c) === 'plan').sort((a, b) => (a.woche || '9') < (b.woche || '9') ? -1 : 1);
+  const plan = v2.filter(c => phase(c) === 'plan').sort((a, b) => terminKey(a) < terminKey(b) ? -1 : 1);
   const now = monday(today()), groups = new Map();
-  plan.forEach(c => { const k = !c.woche ? 'Ohne Termin' : c.woche < now ? 'Termin vorbei, noch nicht gestartet' : (c.woche === now ? 'Diese Woche · ' : c.woche === addDays(now, 7) ? 'Nächste Woche · ' : '') + kwLabel(c.woche); groups.set(k, [...(groups.get(k) || []), c]); });
+  plan.forEach(c => { const w = c.woche && c.woche < now ? now : c.woche; const k = !w ? 'Ohne Termin' : terminEnde(c) < today() ? 'Termin vorbei, noch nicht gestartet' : (w === now ? 'Diese Woche · ' : w === addDays(now, 7) ? 'Nächste Woche · ' : '') + kwLabel(w); groups.set(k, [...(groups.get(k) || []), c]); });
   return shell(`<div class="row"><div class="grow"><h1>Übersicht</h1><div class="small muted">Heute ${fmtD(Date.now())} · ${kwName(now)}</div></div><button class="btn pri" data-act="newCase">+ Neuer Einsatz</button></div>
-    ${CHECKLIST.demo ? `<div class="lockinfo" style="background:var(--warnbg);color:var(--warnfg)">${ICON.warn}<span>Es ist nur die <b>Demo-Checkliste</b> aktiv. Importiere deine Checklisten-Datei in den Einstellungen.</span></div>` : ''}
+    ${CHECKLIST.demo ? `<div class="lockinfo warnbox">${ICON.warn}<span>Es ist nur die <b>Demo-Checkliste</b> aktiv. Importiere deine Checklisten-Datei in den Einstellungen.</span></div>` : ''}
     ${bkBanner()}
-    ${run.length ? secHead('In Bearbeitung') + run.map(caseCard).join('') : ''}
-    ${[...groups].map(([k, l]) => secHead(esc(k), k.startsWith('Termin') ? 'late' : '') + l.map(caseCard).join('')).join('')}
-    ${old.map(caseCard).join('')}
-    ${run.length || plan.length || old.length ? '' : `<div class="card muted">${cases.length ? 'Gerade steht nichts an.' : 'Noch keine Einsätze.'} Leg deinen nächsten Einsatz ruhig schon mit Kalenderwoche an.</div>`}`);
+    ${run.length || plan.length || old.length ? pg('home', (run.length ? secHead('In Bearbeitung') + run.map(caseCard).join('') : '')
+      + [...groups].map(([k, l]) => secHead(esc(k), k.startsWith('Termin') ? 'late' : '') + l.map(caseCard).join('')).join('') + old.map(caseCard).join(''), 'cols')
+    : `<div class="card muted">${cases.length ? 'Gerade steht nichts an.' : 'Noch keine Einsätze.'} Leg deinen nächsten Einsatz ruhig schon mit Termin an.</div>`}`);
 };
 
 const searchBox = ph => `<div class="search">${ICON.search}<input placeholder="${ph}" data-bind="search" value="${esc(ui.search)}"></div>`;
@@ -456,32 +462,34 @@ V.erledigt = () => {
   let y = 0;
   return shell(`<div><h1>Erledigt</h1><div class="small muted">${nOf(all.length, 'abgeschlossener Einsatz', 'abgeschlossene Einsätze')}</div></div>
     ${all.length ? searchBox('Kunde, Case oder Seriennummer') : ''}
-    ${list.map(c => { const j = new Date(c.closed.at).getFullYear(); const h = j !== y ? secHead(j) : ''; y = j; return h + caseCard(c); }).join('') || `<div class="card muted">${all.length ? 'Keine Treffer.' : 'Abgeschlossene Einsätze landen automatisch hier.'}</div>`}`);
+    ${pg('erledigt', list.map(c => { const j = new Date(c.closed.at).getFullYear(); const h = j !== y ? secHead(j) : ''; y = j; return h + caseCard(c); }).join('') || `<div class="card muted">${all.length ? 'Keine Treffer.' : 'Abgeschlossene Einsätze landen automatisch hier.'}</div>`, 'cols')}`);
 };
 
 V.zeiten = () => {
   const rang = { run: 0, plan: 1, done: 2 };
-  const list = cases.filter(c => c.v === 2 && (phase(c) !== 'done' || hasReise(c))).sort((a, b) => rang[phase(a)] - rang[phase(b)] || (phase(a) === 'plan' ? ((a.woche || '9') < (b.woche || '9') ? -1 : 1) : stand(b) - stand(a)));
+  const list = cases.filter(c => c.v === 2 && (phase(c) !== 'done' || hasReise(c))).sort((a, b) => rang[phase(a)] - rang[phase(b)] || (phase(a) === 'plan' ? (terminKey(a) < terminKey(b) ? -1 : 1) : stand(b) - stand(a)));
   return shell(`<div><h1>Zeiten</h1><div class="small muted">Nur für deinen Reisebericht. Steht nie im Kundenbericht.</div></div>
-    ${list.map(c => { const t = reiseTage(c); return `<div class="card case" data-act="openZeiten" data-id="${c.id}"><div class="main"><b>${esc(c.kunde || 'Kunde noch offen')}</b><div class="small muted">${t.length ? `${dm(t[0])}${t.length > 1 ? '–' + dm(t[t.length - 1]) : ''} · ${nOf(t.length, 'Tag', 'Tage')}` : 'Noch keine Zeiten'} · ${esc(c.parent || 'ohne Parent-Case')}</div></div>${phase(c) === 'run' ? '<span class="badge b-run">In Arbeit</span>' : phase(c) === 'plan' ? `<span class="badge b-open">${c.woche ? kwName(c.woche) : 'Geplant'}</span>` : '<span class="badge b-ok">Erledigt</span>'}</div>`; }).join('') || '<div class="card muted">Zeiten gehören immer zu einem Einsatz. Leg zuerst einen an.</div>'}`);
+    ${pg('zeiten', list.map(c => { const t = reiseTage(c); return `<div class="card case" data-act="openZeiten" data-id="${c.id}"><div class="main"><b>${esc(c.kunde || 'Kunde noch offen')}</b><div class="small muted">${t.length ? `${dm(t[0])}${t.length > 1 ? '–' + dm(t[t.length - 1]) : ''} · ${nOf(t.length, 'Tag', 'Tage')}` : 'Noch keine Zeiten'} · ${esc(c.parent || 'ohne Parent-Case')}</div></div>${phase(c) === 'run' ? '<span class="badge b-run">In Arbeit</span>' : phase(c) === 'plan' ? `<span class="badge b-open">${c.woche ? kwName(c.woche) : 'Geplant'}</span>` : '<span class="badge b-ok">Erledigt</span>'}</div>`; }).join('') || '<div class="card muted">Zeiten gehören immer zu einem Einsatz. Leg zuerst einen an.</div>', 'cols')}`);
 };
 V.reise = () => {
   const c = cur(), heute = today(), tage = reiseTage(c), zeigen = [...new Set([heute, ...tage])].sort().reverse();
   const karte = d => {
-    const r = tagCalc(c, d), next = evNext(c, d);
-    return `<div class="card stack"><div class="row"><h2 class="grow">${d === heute ? 'Heute · ' : ''}${wtag(d)} ${dm(d)}</h2></div>
+    const r = tagCalc(c, d), next = evNext(c, d), ueber = c.reise?.tage?.[d]?.ueber, letzte = r.p[r.p.length - 1];
+    const chip = (a, n, on) => `<button class="chip ${on ? 'on' : ''}" data-act="evAdd" data-d="${d}" data-a="${a}">${n}</button>`;
+    // Abgeschlossene frühere Tage brauchen keine Vorschläge mehr, nur noch die Möglichkeit zum Nachtragen
+    const vorschlag = d === heute || r.offen || !r.p.length;
+    return `<div class="card stack"><h2>${d === heute ? 'Heute · ' : ''}${wtag(d)} ${dm(d)}</h2>
       ${Object.keys(KAT).some(k => r.sum[k]) ? `<div class="zsum">${Object.entries(KAT).filter(([k]) => r.sum[k]).map(([k, n]) => `<span>${n} <b>${std(r.sum[k])}</b></span>`).join('')}</div>` : ''}
-      ${r.p.length ? `<div class="zt">${r.p.map(x => `${x.e ? `<button class="zt-e" data-act="evEdit" data-d="${d}" data-id="${esc(x.e.id)}"><b>${x.t}</b><span class="grow">${esc(x.n)}</span><span class="small muted">ändern</span></button>` : `<div class="zt-e"><b>${x.t}</b><span class="grow">Weiter vom Vortag</span></div>`}
-        ${x.bis ? `<div class="zt-s ${x.kat || 'null'}"><span class="grow">${x.kat ? KAT[x.kat] : 'zählt nicht'}</span>${x.kat ? `<b>${std(x.min)}</b>` : ''}</div>` : ''}`).join('')}${c.reise.tage[d]?.ueber && r.p[r.p.length - 1].kat ? `<div class="zt-e"><b>24:00</b><span class="grow">Geht am nächsten Tag weiter</span><button class="btn ghost small" data-act="ueber" data-d="${d}">aufheben</button></div>` : ''}</div>` : ''}
-      ${c.reise?.tage?.[d]?.ueber ? '' : `<div class="field">${r.p.length ? 'Als Nächstes' : 'Womit geht der Tag los?'}<div class="chips">${next.map((a, i) => `<button class="chip ${i === 0 && (r.offen || !r.p.length) ? 'on' : ''}" data-act="evAdd" data-d="${d}" data-a="${a}">${EV[a][0]}</button>`).join('')}<button class="chip" data-act="evAdd" data-d="${d}" data-a="">Anderes …</button></div></div>`}
-      ${r.offen && d !== heute ? `<div class="lockinfo" style="background:var(--warnbg);color:var(--warnfg)">${ICON.warn}<span class="grow">Der Tag hat noch kein Ende. Die Zeit nach ${r.p[r.p.length - 1].t} zählt noch nicht.</span></div>` : ''}
-      ${r.offen ? `<button class="btn ghost small" data-act="ueber" data-d="${d}">Geht über Mitternacht weiter (z. B. Nachtflug)</button>` : ''}</div>`;
+      ${r.p.length ? `<div class="zt">${r.p.map(x => { const dauer = x.bis ? `<span class="zt-s ${x.kat || 'null'}">${x.kat ? `${KAT[x.kat]} <b>${std(x.min)}</b>` : 'zählt nicht'}</span>` : '';
+        return x.e ? `<button class="zt-e" data-act="evEdit" data-d="${d}" data-id="${esc(x.e.id)}"><b>${x.t}</b><span class="grow">${esc(x.n)}</span>${dauer}<span class="pfeil">›</span></button>` : `<div class="zt-e"><b>${x.t}</b><span class="grow">Weiter vom Vortag</span>${dauer}</div>`; }).join('')}${ueber && letzte.kat ? `<div class="zt-e"><b>24:00</b><span class="grow">Geht am nächsten Tag weiter</span><button class="btn ghost" data-act="ueber" data-d="${d}">aufheben</button></div>` : ''}</div>` : ''}
+      ${r.offen && d !== heute ? `<div class="lockinfo warnbox">${ICON.warn}<span class="grow">Der Tag hat noch kein Ende. Die Zeit nach ${letzte.t} zählt noch nicht.</span></div>` : ''}
+      ${ueber ? '' : vorschlag ? `<div class="field">${r.p.length ? 'Als Nächstes' : 'Womit geht der Tag los?'}<div class="chips">${next.map((a, i) => chip(a, EV[a][0], i === 0 && (r.offen || !r.p.length))).join('')}${chip('', 'Anderes …')}${r.offen ? `<button class="chip" data-act="ueber" data-d="${d}">Über Mitternacht</button>` : ''}</div></div>` : `<div class="chips">${chip('', '+ Eintrag')}</div>`}</div>`;
   };
-  return topbar('Zeiten · ' + (c.kunde || 'Einsatz'), ui.tab === 'zeiten' ? 'home' : 'case') + `<main class="wrap">
-    <div class="small muted">Nur für deinen Reisebericht. Steht nie im Kundenbericht und lässt sich auch nach dem Abschluss noch ändern.</div>
-    ${karte(zeigen.includes(heute) ? heute : zeigen[0])}
-    ${zeigen.filter(d => d !== heute).map(karte).join('')}
-    <button class="btn sec" data-act="tagAdd">+ Anderer Tag</button></main>`;
+  const imEinsatz = ui.tab !== 'zeiten';
+  return topbar(imEinsatz ? c.kunde || 'Einsatz' : 'Zeiten · ' + (c.kunde || 'Einsatz'), 'home') + `<main class="wrap">
+    ${imEinsatz ? caseTabs(c, 'reise') : ''}
+    <div class="row"><div class="small muted grow">Nur für deinen Reisebericht, nie im Kundenbericht. Auch nach dem Abschluss änderbar.</div><button class="btn sec" data-act="tagAdd">+ Anderer Tag</button></div>
+    ${pg('reise', karte(heute) + zeigen.filter(d => d !== heute).map(karte).join(''), 'cols oben')}</main>${imEinsatz ? caseBar(c) : ''}`;
 };
 
 // Kunden ergeben sich aus den Einsätzen, es gibt keine zweite Datenhaltung. Der neueste Einsatz mit Angaben zählt.
@@ -497,18 +505,22 @@ function kundenListe() {
 }
 V.kunden = () => {
   const all = kundenListe(), list = all.filter(k => hit(k.kunde, ...addrLines(k), k.land, k.kontakt?.name, k.resp?.name));
-  const dueKey = s => s.slice(3) + s.slice(0, 2);
   return shell(`<div><h1>Kunden</h1><div class="small muted">Entsteht automatisch aus deinen Einsätzen.</div></div>
     ${all.length ? searchBox('Kunde, Ort oder Ansprechpartner') : ''}
-    ${list.map(k => { const l = k.list.find(c => c.closed?.at && c.devices.length), due = l && l.devices.map(d => nextDue(l, d)).sort((a, b) => dueKey(a) < dueKey(b) ? -1 : 1)[0];
-      return `<div class="card stack"><div class="row"><div class="grow"><h2>${esc(k.kunde)}</h2><div class="small muted">${[...addrLines(k), k.land].filter(Boolean).map(esc).join(', ') || 'Noch keine Adresse'}</div></div>${due ? `<span class="badge b-open">${ARTEN[l.art].next.split(' ')[1]} ${due}</span>` : ''}</div>
-      ${kontaktHtml(k)}
-      <details><summary>${nOf(k.list.length, 'Einsatz', 'Einsätze')}</summary><div class="stack" style="margin-top:10px">${k.list.map(c => `<button class="btn sec" style="justify-content:space-between" data-act="open" data-id="${c.id}"><span>${esc(ARTEN[c.art].name)}</span><span class="small muted">${{ done: 'erledigt ' + fmtD(c.closed?.at || 0), run: 'in Arbeit', plan: c.woche ? kwName(c.woche) : 'geplant' }[phase(c)]}</span></button>`).join('')}</div></details>
-      <button class="btn ghost" data-act="newCase" data-id="${k.list[0].id}">Neuer Einsatz bei diesem Kunden</button></div>`; }).join('') || `<div class="card muted">${all.length ? 'Keine Treffer.' : 'Sobald du einen Einsatz mit Kundennamen anlegst, steht der Kunde hier.'}</div>`}`);
+    ${pg('kunden', list.map(k => `<div class="card case" data-act="openKunde" data-k="${esc(k.kunde.trim().toLowerCase())}"><div class="main"><b>${esc(k.kunde)}</b><div class="small muted">${[...addrLines(k), k.land].filter(Boolean).map(esc).join(', ') || 'Noch keine Adresse'}</div><div class="small muted">${nOf(k.list.length, 'Einsatz', 'Einsätze')}</div></div><span class="pfeil">›</span></div>`).join('') || `<div class="card muted">${all.length ? 'Keine Treffer.' : 'Sobald du einen Einsatz mit Kundennamen anlegst, steht der Kunde hier.'}</div>`, 'cols')}`);
+};
+const curKunde = () => kundenListe().find(k => k.kunde.trim().toLowerCase() === ui.kunde);
+V.kunde = () => {
+  const k = curKunde(), dueKey = s => s.slice(3) + s.slice(0, 2);
+  const l = k.list.find(c => c.closed?.at && c.devices.length), due = l && l.devices.map(d => nextDue(l, d)).sort((a, b) => dueKey(a) < dueKey(b) ? -1 : 1)[0];
+  return topbar(k.kunde, 'kunden') + `<main class="wrap">
+    <div class="card stack"><div class="row"><div class="grow"><h2>${esc(k.kunde)}</h2><div class="small muted">${[...addrLines(k), k.land].filter(Boolean).map(esc).join(', ') || 'Noch keine Adresse'}</div></div>${due ? `<span class="badge b-open">${ARTEN[l.art].next.split(' ')[1]} ${due}</span>` : ''}</div>${kontaktHtml(k)}</div>
+    ${pg('kunde', k.list.map(c => `<div class="card case" data-act="open" data-id="${c.id}"><div class="main"><b>${esc(ARTEN[c.art].name)}</b><div class="small muted">${{ done: 'erledigt ' + fmtD(c.closed?.at || 0), run: 'in Arbeit', plan: terminTxt(c) || 'geplant' }[phase(c)]} · ${esc(c.parent || 'ohne Parent-Case')}</div></div><span class="pfeil">›</span></div>`).join(''), 'cols')}</main>
+    <div class="bar"><span class="hint">${nOf(k.list.length, 'Einsatz', 'Einsätze')}</span><button class="btn pri" data-act="newCase" data-id="${k.list[0].id}">Neuer Einsatz bei diesem Kunden</button></div>`;
 };
 
 V.settings = () => { const cl = CHECKLIST; return shell(`<h1>Einstellungen</h1>
-    ${bkCard()}
+    <div class="two">${bkCard()}<div class="spalte">
     <div class="card stack"><div class="lbl">Checklisten</div>
       <div class="small"><b>${esc(cl.name)}</b>${cl.demo ? '' : ` · Stand ${esc(cl.version)} · ${(cl.families || []).length} Gerätefamilien`}</div>
       ${cl.importedAt ? `<div class="small muted">Importiert am ${fmtDT(cl.importedAt)}. Liegt nur auf diesem Gerät.</div>` : ''}
@@ -517,56 +529,54 @@ V.settings = () => { const cl = CHECKLIST; return shell(`<h1>Einstellungen</h1>
     <div class="card stack"><div class="lbl">Bericht</div>
       <label class="field">Dein Name (steht im Bericht)<input class="inp" data-bind="set.name" value="${esc(settings.name)}" placeholder="Vorname Nachname"></label>
       <label class="field">Firma<input class="inp" data-bind="set.firma" value="${esc(settings.firma)}" placeholder="Firmenname"></label>
-    </div>
+    </div></div></div>
     <div class="muted small">ServiceNotes Version ${APP_VERSION} · Alles bleibt auf diesem Gerät.</div>`);
 };
 
+const terminFeld = c => `<span class="grow">${esc(terminTxt(c)) || 'Noch kein Termin'}</span>${ICON.plan}`;
 // Ein Formular für Anlegen und Bearbeiten
 function caseForm(c) {
   const t = (id, label, val, ph = '', attr = '') => `<label class="field">${label}<input class="inp" id="nc-${id}" value="${esc(val)}" placeholder="${ph}" autocomplete="off" ${attr}></label>`;
-  const adr = c.adr || { str: c.adresse, plz: '', ort: '' }, now = monday(today());
-  const wochen = Array.from({ length: 53 }, (_, i) => addDays(now, i * 7)); if (c.woche && !wochen.includes(c.woche)) wochen.unshift(c.woche);
-  return `<div class="card stack">
+  const adr = c.adr || { str: c.adresse, plz: '', ort: '' };
+  return `<div class="form"><div class="card stack">
     <div class="field">Einsatzart<div class="chips" id="nc-art">${Object.entries(ARTEN).map(([k, a]) => `<button class="chip ${k === (c.art || 'wk') ? 'on' : ''}" data-act="pickArt" data-k="${k}">${a.name}</button>`).join('')}</div></div>
-    <div class="grid2"><label class="field">Geplant für<select class="inp" id="nc-woche"><option value="">Noch kein Termin</option>${wochen.map(w => `<option value="${esc(w)}" ${w === c.woche ? 'selected' : ''}>${kwLabel(w)}</option>`).join('')}</select></label>
+    <div class="grid2"><div class="field">Geplant für<button class="inp pick" id="nc-termin" data-act="pickTermin" data-von="${esc(c.von)}" data-bis="${esc(c.bis)}" data-woche="${esc(c.woche)}">${terminFeld(c)}</button></div>
       ${t('parent', 'Parent-Case-Nr.', c.parent, 'z. B. CAS43000-2026')}</div></div>
-  <div class="card stack"><div class="lbl" style="margin:0">Kunde</div>
+  <div class="card stack"><div class="lbl">Kunde</div>
     ${t('kunde', 'Firma', c.kunde, 'Wird beim Excel-Import automatisch übernommen', 'list="nc-kunden" data-kunde')}<datalist id="nc-kunden">${kundenListe().map(k => `<option value="${esc(k.kunde)}">`).join('')}</datalist>
     ${t('str', 'Straße und Hausnummer', adr.str)}
     <div class="grid-ort">${t('plz', 'Postleitzahl', adr.plz)}${t('ort', 'Stadt', adr.ort)}${t('land', 'Land', c.land)}</div></div>
-  ${KONTAKTE.map(([k, l]) => { const x = kontaktOf(c, k); return `<div class="card stack"><div class="lbl" style="margin:0">${l}</div><div class="grid2">${t(k + '-name', 'Name', x.name)}${t(k + '-tel', 'Telefon', x.tel, '', 'type="tel"')}</div></div>`; }).join('')}`;
+  ${KONTAKTE.map(([k, l]) => { const x = kontaktOf(c, k); return `<div class="card stack"><div class="lbl">${l}</div><div class="grid2">${t(k + '-name', 'Name', x.name)}${t(k + '-tel', 'Telefon', x.tel, '', 'type="tel"')}</div></div>`; }).join('')}</div>`;
 }
 function readForm() {
-  const v = id => $('#nc-' + id).value.trim();
-  return { art: document.querySelector('#nc-art .chip.on').dataset.k, woche: v('woche'), parent: v('parent'), kunde: v('kunde'), land: v('land'),
+  const v = id => $('#nc-' + id).value.trim(), t = $('#nc-termin').dataset;
+  return { art: document.querySelector('#nc-art .chip.on').dataset.k, von: t.von, bis: t.bis, woche: t.woche, parent: v('parent'), kunde: v('kunde'), land: v('land'),
     adr: { str: v('str'), plz: v('plz'), ort: v('ort') }, ...Object.fromEntries(KONTAKTE.map(([k]) => [k, { name: v(k + '-name'), tel: v(k + '-tel') }])) };
 }
-V.newcase = () => topbar('Neuer Einsatz', 'home') + `<main class="wrap">${caseForm(ui.prefill || {})}
-  <button class="btn pri big" data-act="createCase">Einsatz anlegen</button></main>`;
-V.edit = () => topbar('Einsatz bearbeiten', 'case') + `<main class="wrap">${caseForm(cur())}
-  <button class="btn pri big" data-act="saveCase">Änderungen speichern</button></main>`;
+V.newcase = () => topbar('Neuer Einsatz', 'home') + `<main class="wrap">${caseForm(ui.prefill || {})}</main>
+  <div class="bar"><span class="hint muted">Alles lässt sich später noch ändern.</span><button class="btn pri" data-act="createCase">Einsatz anlegen</button></div>`;
+V.edit = () => topbar('Einsatz bearbeiten', 'case') + `<main class="wrap">${caseForm(cur())}</main>
+  <div class="bar"><span class="grow"></span><button class="btn pri" data-act="saveCase">Änderungen speichern</button></div>`;
 
-function zustandCard(c, which) {
-  const z = c.zustand[which]; const ok = zustandOk(z); const locked = !!c.closed?.at;
+function zustandCard(c, which, key) {
+  const z = c.zustand[which]; const ok = zustandOk(z); const locked = !!c.closed?.at, ohne = !!z.noPhoto?.on;
   const title = which === 'vorher' ? 'Kundenzustand vorher' : 'Kundenzustand nachher';
   const sub = which === 'vorher' ? 'Verkabelung, Einstellungen, Produkt – so wie du es vorgefunden hast. Pro Linie reicht ein Foto.' : 'Derselbe Blick: alles wieder so wie vorgefunden.';
-  return `<div class="card stack" ${ok ? '' : 'style="outline:2px solid var(--bad)"'}><div class="row"><h2 class="grow">${title}</h2>${ok ? `<span class="badge b-ok">✓ erledigt</span>` : '<span class="badge b-def">Pflicht</span>'}</div>
-    <div class="small muted">${sub}</div>${photoGrid(z.photos, z.noPhoto?.on ? 0 : 1, which, locked)}${!locked && (!(z.photos || []).length || z.noPhoto?.on) ? noPhotoBox(z.noPhoto, which) : ''}</div>`;
+  return `<div class="card stack ${ok ? '' : 'need'}"><div class="row"><h2 class="grow">${title}</h2>${ok ? `<span class="badge b-ok">✓ erledigt</span>` : '<span class="badge b-def">Pflicht</span>'}</div>
+    <div class="small muted">${sub}</div>${ohne && !(z.photos || []).length ? '' : photoGrid(z.photos, ohne ? 0 : 1, which, locked, key)}${!locked && (!(z.photos || []).length || ohne) ? noPhotoBox(z.noPhoto, which) : ''}</div>`;
 }
 
-V.case = () => {
-  const c = cur(); const sg = stage(c); const locked = !!c.closed?.at;
-  const done = c.devices.filter(d => devDone(c, d)).length, n = c.devices.length;
-  const started = !!startOf(c);
-  const st = (i, name, sub) => { const cls = sg > i ? 'done' : sg === i ? 'now' : 'lock';
-    return `<button class="stage ${cls}" ${cls === 'lock' ? 'disabled' : ''} data-act="${i === 1 ? 'noop' : i === 2 ? 'goUe' : 'goSign'}"><b>${cls === 'lock' ? ICON.lock + ' ' : cls === 'done' ? '✓ ' : ''}${name}</b><span>${sub}</span></button>`; };
-  const q = ui.search.trim(), qd = digits(q);
+const alleFertig = c => c.devices.length > 0 && c.devices.every(d => devDone(c, d));
+const caseTabs = (c, on) => `<nav class="tabs">${[['dev', `Geräte ${c.devices.filter(d => devDone(c, d)).length}/${c.devices.length}`], ['reise', 'Zeiten'], ['fotos', 'Fotos'], ['info', 'Infos'], ['iv', 'Intervalle']]
+  .map(([k, n]) => `<button class="${k === on ? 'on' : ''}" ${k === 'reise' ? 'data-act="go" data-view="reise"' : `data-act="ctab" data-k="${k}"`}>${n}</button>`).join('')}</nav>`;
+const CT = {};
+CT.dev = c => {
+  const locked = !!c.closed?.at, n = c.devices.length, q = ui.search.trim(), qd = digits(q), byLine = ui.group === 'linie';
   let devs = c.devices.filter(d => !q || (qd && digits(d.sn).includes(qd)) || d.sn.toLowerCase().includes(q.toLowerCase()) || (d.typ || '').toLowerCase().includes(q.toLowerCase()));
   if (ui.filter === 'offen') devs = devs.filter(d => !devDone(c, d));
   if (ui.filter === 'erledigt') devs = devs.filter(d => devDone(c, d));
   if (ui.filter === 'probleme') devs = devs.filter(d => devDone(c, d) && devStatus(c, d) !== 'ok');
   const groups = {};
-  const byLine = ui.group === 'linie';
   const keyOf = d => byLine ? (d.linie || '~') : (mitFam(c) ? d.fam : 'alle');
   devs.forEach(d => { const k = keyOf(d); (groups[k] = groups[k] || []).push(d); });
   const famOrder = [...(c.checklist.families || []).map(f => f.id), c.checklist.fallback?.id, 'alle'];
@@ -574,49 +584,43 @@ V.case = () => {
   const rows = Object.keys(groups).sort(sortKeys).map(k => {
     const all = c.devices.filter(d => keyOf(d) === k);
     const name = byLine ? (k === '~' ? 'Noch keiner Linie zugeordnet' : k) : (famObj(c, k)?.name || k);
-    const head = (byLine || mitFam(c)) ? `<div class="lbl" style="margin:12px 0 2px">${esc(name)} · ${all.filter(d => devDone(c, d)).length} / ${all.length} erledigt</div>` : '';
+    const head = (byLine || mitFam(c)) ? `<div class="lbl sechead">${esc(name)} · ${all.filter(d => devDone(c, d)).length} / ${all.length} erledigt</div>` : '';
     return head + groups[k].map(d => {
-      const s = devStatus(c, d); const sel = ui.selected.has(d.id);
-      return `<div class="dev">${ui.selecting ? `<button class="cb ${sel ? 'on' : ''}" data-act="sel" data-id="${d.id}" aria-label="auswählen">${sel ? '<span style="color:#111">' + ICON.check + '</span>' : ''}</button>` : ''}
-        <div class="main" data-act="openDev" data-id="${d.id}"><div class="sn">${esc(d.sn)}</div><div class="meta">${esc(d.typ || 'ohne Typ')}${d.linie && !byLine ? ' · ' + esc(d.linie) : ''}${d.child ? ' · ' + esc(d.child) : ''}${d.bulk ? ' · Sammel-Abschluss' : ''}</div></div>${badge(s)}</div>`;
+      const sel = ui.selected.has(d.id);
+      return `<div class="dev">${ui.selecting ? `<button class="cb ${sel ? 'on' : ''}" data-act="sel" data-id="${d.id}" aria-label="auswählen">${sel ? ICON.check : ''}</button>` : ''}
+        <div class="main" data-act="openDev" data-id="${d.id}"><div class="sn">${esc(d.sn)}</div><div class="meta">${[d.typ || 'ohne Typ', d.linie, d.child, d.bulk ? 'Sammel-Abschluss' : ''].filter(Boolean).map(esc).join(' · ')}</div></div>${badge(devStatus(c, d))}</div>`;
     }).join('');
   }).join('');
-  const nextHint = !n ? 'Noch keine Geräte' : done < n ? `Noch ${n - done} Gerät${n - done === 1 ? '' : 'e'} offen` : 'Noch: Kundenzustand nachher';
-  return topbar(c.kunde || 'Einsatz', 'home') + `<main class="wrap">
-    ${bkBanner()}
-    <div class="card stack"><div class="row" style="align-items:flex-start"><div class="grow"><h2>${esc(c.kunde || 'Kunde noch offen')}</h2><div class="small muted">${[...addrLines(c), c.land].filter(Boolean).map(esc).join(', ')}</div>
-        <div class="small muted">${[ARTEN[c.art].name, c.parent || 'ohne Parent-Case', c.woche ? kwLabel(c.woche) : ''].filter(Boolean).map(esc).join(' · ')}</div></div>${locked ? '' : '<button class="btn sec" data-act="go" data-view="edit">Bearbeiten</button>'}</div>
-      ${kontaktHtml(c)}</div>
-    ${started ? zustandCard(c, 'vorher') : `<div class="card stack"><button class="btn pri big" data-act="startCase">Beim Kunden angekommen – Einsatz starten</button><div class="small muted">Danach: Kundenzustand fotografieren, dann sind die Checklisten frei. Die Geräteliste kannst du jetzt schon laden.</div></div>`}
-    ${(() => { const r = tagCalc(c, today()), l = r.p[r.p.length - 1]; return `<div class="card row"><div class="grow"><b>Meine Zeiten</b><div class="small muted">${l ? `Heute zuletzt: ${esc(l.n)} ${l.t}` : 'Heute noch nichts eingetragen'}</div></div><button class="btn sec" data-act="go" data-view="reise">${ICON.clock} Öffnen</button></div>`; })()}
-    <div class="stages">${st(1, 'Geräte', `${done} / ${n} erledigt`)}${st(2, 'Übergabe-Check', sg >= 2 ? (c.ue?.doneAt ? 'erledigt' : 'jetzt dran') : 'nach allen Geräten')}${st(3, 'Abschluss', sg >= 3 ? (c.closed?.at ? 'erledigt' : 'jetzt dran') : 'nach Übergabe')}</div>
-    ${locked ? `<button class="btn ok big" data-act="go" data-view="done">${ARTEN[c.art].flow ? 'Bericht &amp; CE-Übertragung' : 'Bericht'}</button>` : ''}
-    <div class="card stack">
-      <div class="row"><h2 class="grow">Geräte</h2>${locked ? '' : `<button class="btn sec small" data-act="addDev">+ Gerät</button>`}</div>
-      ${!unlocked(c) && !locked ? `<div class="lockinfo">${ICON.lock}<span>Checklisten sind gesperrt, bis der Einsatz gestartet und der Kundenzustand vorher fotografiert ist.</span></div>` : ''}
-      ${n ? `<div class="progress"><i style="width:${Math.round(done / n * 100)}%"></i></div>` : ''}
-      ${n === 0 ? `<div class="stack"><div class="muted small">${mitFam(c) ? 'Lade die Geräteliste aus CE (Excel, unbearbeitet) oder füg Geräte einzeln hinzu.' : 'Füg das Gerät mit „+ Gerät“ hinzu.'}</div>
-        <label class="btn pri">CE-Geräteliste importieren (Excel)<input type="file" accept=".xlsx,.csv,text/csv" data-import hidden></label></div>` : `
-      <div class="search">${ICON.search}<input inputmode="numeric" placeholder="Ziffern der Seriennummer, z. B. 0091 oder 580" data-bind="search" value="${esc(ui.search)}"></div>
-      <div class="row wrap-r"><span class="small muted">Ansicht:</span>${[['typ', 'nach Typ'], ['linie', 'nach Linie']].map(([g, l]) => `<button class="chip ${ui.group === g ? 'on' : ''}" data-act="group" data-g="${g}">${l}</button>`).join('')}</div>
-      <div class="row wrap-r">${['alle', 'offen', 'erledigt', 'probleme'].map(f => `<button class="chip ${ui.filter === f ? 'on' : ''}" data-act="filter" data-f="${f}">${f[0].toUpperCase() + f.slice(1)}</button>`).join('')}<span class="grow"></span>
-        ${locked ? '' : `<button class="btn ghost" data-act="selMode">${ui.selecting ? 'Fertig' : 'Auswählen'}</button>`}</div>
-      ${ui.selecting ? `<div class="followup" style="background:var(--accentbg)"><b style="color:var(--accentfg)">${ui.selected.size} ausgewählt</b>
-        <div class="small">Sammel-Abschluss „Alles OK“ für die ausgewählten Geräte. Nur machen, wenn du jedes davon tatsächlich geprüft hast. Steht so im Bericht. Geht nicht bei Checklisten mit Pflichtfotos.</div>
-        <div class="grid2"><button class="btn sec" data-act="bulkLinie" ${ui.selected.size ? '' : 'disabled'}>Linie zuweisen</button><button class="btn ok" data-act="bulk" ${ui.selected.size ? '' : 'disabled'}>Alles OK für Auswahl</button></div></div>` : ''}
-      <div id="devlist">${rows || '<div class="muted small">Keine Treffer.</div>'}</div>`}
-    </div>
-    ${n ? (() => { const fams = [...new Set(c.devices.map(d => d.fam))];
-      return `<div class="card stack"><div class="row"><h2 class="grow">${ARTEN[c.art].next}</h2></div>
-      <div class="small muted">Steht bei jedem Gerät im Bericht. Wird für ${esc(c.kunde || 'diesen Kunden')} gemerkt.</div>
-      <div class="row wrap-r"><b class="grow">Standard</b>${ivSelect('def', c.intervals?.def ?? 12, locked)}</div>
-      ${mitFam(c) ? fams.map(f => `<div class="row wrap-r"><span class="grow">${esc(famObj(c, f)?.name || f)}</span>${ivSelect('fam:' + f, c.intervals?.byFam?.[f], locked, 'wie Standard')}</div>`).join('') : ''}</div>`; })() : ''}
-    ${c.devices.length && c.devices.every(d => devDone(c, d)) ? zustandCard(c, 'nachher') : ''}
-    ${locked ? '' : `<button class="btn ghost" style="color:var(--bad)" data-act="delCase">Einsatz löschen</button>`}
-  </main>
-  ${sg === 1 ? `<div class="bar"><div class="in"><span class="hint bad">${ICON.warn} ${nextHint}</span><button class="btn" disabled>${ICON.lock} Übergabe</button></div></div>`
-    : !locked ? `<div class="bar"><div class="in"><span class="hint ok">${ICON.check} Alle Geräte erledigt</span><button class="btn pri" data-act="${sg === 2 ? 'goUe' : 'goSign'}">${sg === 2 ? 'Zum Übergabe-Check' : 'Zum Abschluss'}</button></div></div>` : ''}`;
+  // Was gerade dran ist, steht vor (hochkant) bzw. neben (quer) der Geräteliste
+  const jetzt = locked ? '' : !startOf(c) ? `<div class="card stack"><h2>Los geht's</h2><div class="small muted">Danach fotografierst du den Kundenzustand, dann sind die Checklisten frei. Die Geräteliste kannst du jetzt schon laden.</div><button class="btn pri" data-act="startCase">Beim Kunden angekommen</button></div>`
+    : !(c.zustand.vorher.photos || []).length && (!zustandOk(c.zustand.vorher) || ui.keep === 'vorher') ? zustandCard(c, 'vorher')
+    : alleFertig(c) && !zustandOk(c.zustand.nachher) ? zustandCard(c, 'nachher') : '';
+  return `<div class="${jetzt ? 'neben' : 'voll'}">${jetzt}<div class="card stack ${n ? 'fill' : ''}">${n === 0 ? `<h2>Noch keine Geräte</h2><div class="muted small">${mitFam(c) ? 'Lade die Geräteliste aus CE (Excel, unbearbeitet) oder füg Geräte einzeln hinzu.' : 'Füg das Gerät mit „+ Gerät“ hinzu.'}</div>
+      ${locked ? '' : `<div class="grid2"><button class="btn sec" data-act="addDev">+ Gerät</button><label class="btn pri">CE-Liste laden (Excel)<input type="file" accept=".xlsx,.csv,text/csv" data-import hidden></label></div>`}` : `
+      <div class="filter"><div class="row"><div class="search grow">${ICON.search}<input inputmode="numeric" placeholder="Seriennummer, z. B. 0091" data-bind="search" value="${esc(ui.search)}"></div>${locked ? '' : '<button class="btn sec" data-act="addDev">+ Gerät</button>'}</div>
+      <div class="row wrap-r"><nav class="tabs mini">${[['typ', 'Typ'], ['linie', 'Linie']].map(([g, l]) => `<button class="${ui.group === g ? 'on' : ''}" data-act="group" data-g="${g}">${l}</button>`).join('')}</nav>
+        ${['alle', 'offen', 'erledigt', 'probleme'].map(f => `<button class="chip ${ui.filter === f ? 'on' : ''}" data-act="filter" data-f="${f}">${f[0].toUpperCase() + f.slice(1)}</button>`).join('')}<span class="grow"></span>${locked || ui.selecting ? '' : '<button class="btn ghost" data-act="selMode">Auswählen</button>'}</div></div>
+      ${pg('dev', rows || '<div class="muted small">Keine Treffer.</div>', 'devs')}`}</div></div>`;
 };
+CT.fotos = c => `<div class="haelften">${zustandCard(c, 'vorher', 'ph-vorher')}${alleFertig(c) || zustandOk(c.zustand.nachher) ? zustandCard(c, 'nachher', 'ph-nachher') : `<div class="card stack"><h2>Kundenzustand nachher</h2><div class="lockinfo">${ICON.lock}<span>Kommt, sobald alle Geräte erledigt sind.</span></div></div>`}</div>`;
+CT.info = c => `<div class="two"><div class="card stack"><div class="row"><h2 class="grow">${esc(c.kunde || 'Kunde noch offen')}</h2>${c.closed?.at ? '' : '<button class="btn sec" data-act="go" data-view="edit">Bearbeiten</button>'}</div>
+    <dl class="daten">${[['Adresse', [...addrLines(c), c.land].filter(Boolean).join(', ')], ['Einsatzart', ARTEN[c.art].name], ['Parent-Case', c.parent], ['Geplant für', terminTxt(c)]].map(([l, v]) => `<div><dt>${l}</dt><dd>${esc(v || '–')}</dd></div>`).join('')}</dl></div>
+  <div class="card stack"><h2>Ansprechpartner</h2>${kontaktHtml(c) || '<div class="small muted">Noch niemand eingetragen.</div>'}</div></div>
+  ${c.closed?.at ? '' : '<button class="btn ghost bad-l" data-act="delCase">Einsatz löschen</button>'}`;
+CT.iv = c => { const locked = !!c.closed?.at, fams = mitFam(c) ? [...new Set(c.devices.map(d => d.fam))] : [];
+  return `<div class="card stack fill"><div><h2>${ARTEN[c.art].next}</h2><div class="small muted">Steht bei jedem Gerät im Bericht. Wird für ${esc(c.kunde || 'diesen Kunden')} gemerkt.</div></div>
+    ${pg('iv', `<div class="row"><b class="grow">Standard</b>${ivSelect('def', c.intervals?.def ?? 12, locked)}</div>` + fams.map(f => `<div class="row"><span class="grow">${esc(famObj(c, f)?.name || f)}</span>${ivSelect('fam:' + f, c.intervals?.byFam?.[f], locked, 'wie Standard')}</div>`).join(''), 'cols')}</div>`; };
+
+const caseBar = c => {
+  const sg = stage(c), n = c.devices.length, done = c.devices.filter(d => devDone(c, d)).length, sel = ui.selected.size;
+  const hint = !n ? 'Noch keine Geräte' : done < n ? `Noch ${n - done} Gerät${n - done === 1 ? '' : 'e'} offen` : 'Noch: Kundenzustand nachher';
+  const bar = ui.selecting && ui.ctab === 'dev' && ui.view === 'case' ? `<b class="hint">${sel} ausgewählt</b><button class="btn sec" data-act="bulkLinie" ${sel ? '' : 'disabled'}>Linie zuweisen</button><button class="btn ok" data-act="bulk" ${sel ? '' : 'disabled'}>Alles OK</button><button class="btn sec" data-act="selMode">Fertig</button>`
+    : c.closed?.at ? `<span class="hint ok">${ICON.check} Abgeschlossen am ${fmtD(c.closed.at)}</span><button class="btn pri" data-act="go" data-view="done">${ARTEN[c.art].flow ? 'Bericht &amp; CE-Übertragung' : 'Bericht'}</button>`
+    : sg === 1 ? `<span class="hint bad">${ICON.warn} ${hint}</span><button class="btn" disabled>${ICON.lock} Übergabe-Check</button>`
+    : `<span class="hint ok">${ICON.check} ${sg === 2 ? 'Alle Geräte erledigt' : 'Übergabe erledigt'}</span>${sg === 3 ? '<button class="btn sec" data-act="goUe">Übergabe-Check</button>' : ''}<button class="btn pri" data-act="${sg === 2 ? 'goUe' : 'goSign'}">${sg === 2 ? 'Zum Übergabe-Check' : 'Zum Abschluss'}</button>`;
+  return `<div class="bar">${bar}</div>`;
+};
+V.case = () => { const c = cur(); return topbar(c.kunde || 'Einsatz', 'home') + `<main class="wrap">${bkBanner()}${caseTabs(c, ui.ctab)}${CT[ui.ctab](c)}</main>${caseBar(c)}`; };
 
 function chipsField(label, list, field, val, ctxAct) {
   return `<div class="field">${label}<div class="chips">${list.map(r => `<button class="chip ${val === r ? 'on' : ''}" data-act="${ctxAct}" data-f="${field}" data-v="${esc(r)}">${esc(r)}</button>`).join('')}</div></div>`;
@@ -625,43 +629,39 @@ function partsBody(step, a) {
   const list = a.parts || [];
   return `<div class="field">Schnellauswahl (tippen = +1)<div class="chips">${(step.presets || []).map(p => `<button class="chip" data-act="partAdd" data-v="${esc(p)}">+ ${esc(p)}</button>`).join('')}</div></div>
     <div class="row"><input class="inp grow" id="part-free" placeholder="Anderes Teil (z. B. mit Artikelnummer)"><button class="btn sec" data-act="partFree">Hinzufügen</button></div>
-    ${list.length ? `<div class="stack">${list.map((p, i) => `<div class="row" style="border:1px solid var(--line);border-radius:10px;padding:6px 10px"><b class="grow">${esc(p.name)}</b>
-      <button class="btn ghost" style="min-height:40px" data-act="partQty" data-i="${i}" data-d="-1">−</button><b style="min-width:28px;text-align:center">${p.qty}</b><button class="btn ghost" style="min-height:40px" data-act="partQty" data-i="${i}" data-d="1">+</button>
-      <button class="btn ghost" style="min-height:40px" data-act="partDel" data-i="${i}">✕</button></div>`).join('')}</div>` : ''}
+    ${list.length ? `<div class="stack">${list.map((p, i) => `<div class="row part"><b class="grow">${esc(p.name)}</b>
+      <button class="btn ghost" data-act="partQty" data-i="${i}" data-d="-1">−</button><b style="min-width:28px;text-align:center">${p.qty}</b><button class="btn ghost" data-act="partQty" data-i="${i}" data-d="1">+</button>
+      <button class="btn ghost" data-act="partDel" data-i="${i}">✕</button></div>`).join('')}</div>` : ''}
     <div class="yn"><button class="btn ${a.st === 'ok' ? 'ok' : 'sec'}" data-act="ans" data-f="st" data-v="ok">Teile verbaut</button><button class="btn ${a.st === 'none' ? 'ok' : 'sec'}" data-act="ans" data-f="st" data-v="none">Keine Teile</button></div>`;
 }
 function stepBody(c, d, step, idx, a) {
-  const isCheck = step.type === 'check';
-  let h = `<div class="row"><span class="dot now">${idx + 1}</span><h2 class="grow">${esc(step.q)}</h2>${step.critical ? '<span class="badge b-run">entscheidet Bestanden</span>' : ''}</div>`;
-  if (step.hint) h += `<div class="small muted" style="background:#F4F4F4;border-radius:10px;padding:8px 12px"><b>Hinweis (intern, nicht im Bericht):</b> ${esc(step.hint)}</div>`;
-  if (step.type === 'parts') { h += partsBody(step, a); const miss = stepMissing(step, a);
-    return h + `<div class="row" style="border-top:1px solid var(--line);padding-top:12px"><div class="missing grow ${miss.length ? '' : 'okk'}">${miss.length ? miss.map(x => `<span>${ICON.warn} ${esc(x)}</span>`).join('') : `<span>${ICON.check} Vollständig</span>`}</div>
-    <button class="btn ${miss.length ? '' : 'ok'}" ${miss.length ? 'disabled' : ''} data-act="doneStep">${miss.length ? ICON.lock : ICON.check} Schritt abschließen</button></div>`; }
-  if (step.photo) h += `<div class="field">Pflichtfoto${photoGrid(a.photos, a.noPhoto?.on ? 0 : step.photo, 'ans', false)}</div>${(a.photos || []).length < step.photo || a.noPhoto?.on ? noPhotoBox(a.noPhoto, 'ans') : ''}`;
-  h += `<div class="yn"><button class="btn ${a.st === 'ok' ? 'ok' : 'sec'}" data-act="ans" data-f="st" data-v="ok">${isCheck ? 'Ja, erledigt' : 'OK'}</button><button class="btn ${a.st === 'nok' ? 'bad' : 'sec'}" data-act="ans" data-f="st" data-v="nok">${isCheck ? 'Nein' : 'Nicht OK'}</button></div>`;
-  if (a.st === 'nok') {
-    h += `<div class="followup"><div class="h">${step.critical ? 'Dieser Punkt entscheidet: Gerät gilt als nicht bestanden' : 'Auffälligkeit notieren'}</div>
+  const isCheck = step.type === 'check', nok = a.st === 'nok';
+  const head = `<div class="row"><span class="dot now">${idx + 1}</span><h2 class="grow">${esc(step.q)}</h2>${step.critical ? '<span class="badge b-run">entscheidet Bestanden</span>' : ''}</div>
+    ${step.hint ? `<div class="small muted hintbox"><b>Hinweis (intern, nicht im Bericht):</b> ${esc(step.hint)}</div>` : ''}`;
+  if (step.type === 'parts') return head + partsBody(step, a);
+  const ohne = !!a.noPhoto?.on, fotos = (need, label) => `<div class="field">${label}${ohne && !(a.photos || []).length ? '' : photoGrid(a.photos, ohne ? 0 : need, 'ans', false)}</div>${(a.photos || []).length < need || ohne ? noPhotoBox(a.noPhoto, 'ans') : ''}`;
+  const links = (step.photo ? fotos(step.photo, 'Pflichtfoto') : '') + `<div class="yn"><button class="btn ${a.st === 'ok' ? 'ok' : 'sec'}" data-act="ans" data-f="st" data-v="ok">${isCheck ? 'Ja, erledigt' : 'OK'}</button><button class="btn ${nok ? 'bad' : 'sec'}" data-act="ans" data-f="st" data-v="nok">${isCheck ? 'Nein' : 'Nicht OK'}</button></div>`
+    + (nok && !isCheck && !step.photo ? fotos(1, 'Foto vom Befund · Pflicht') : '');
+  const rechts = nok ? `<div class="followup"><div class="h">${step.critical ? 'Dieser Punkt entscheidet: Gerät gilt als nicht bestanden' : 'Auffälligkeit notieren'}</div>
       ${step.reasons ? chipsField('Was ist los?', step.reasons, 'reason', a.reason, 'ans') : ''}
-      <label class="field">Notiz${step.reasons ? ' (optional, bei „Sonstiges“ Pflicht)' : ' (Pflicht)'}<input class="inp" data-bind="ans.note" value="${esc(a.note)}" placeholder="kurz und knapp"></label></div>`;
-    if (!isCheck && !step.photo) h += `<div class="field">Foto vom Befund · Pflicht${photoGrid(a.photos, a.noPhoto?.on ? 0 : 1, 'ans', false)}</div>${!(a.photos || []).length || a.noPhoto?.on ? noPhotoBox(a.noPhoto, 'ans') : ''}`;
-  }
-  const miss = stepMissing(step, a);
-  h += `<div class="row" style="border-top:1px solid var(--line);padding-top:12px"><div class="missing grow ${miss.length ? '' : 'okk'}">${miss.length ? miss.map(x => `<span>${ICON.warn} ${esc(x)}</span>`).join('') : `<span>${ICON.check} Vollständig</span>`}</div>
-    <button class="btn ${miss.length ? '' : 'ok'}" ${miss.length ? 'disabled' : ''} data-act="doneStep">${miss.length ? ICON.lock : ICON.check} Schritt abschließen</button></div>`;
-  return h;
+      <label class="field">Notiz${step.reasons ? ' (optional, bei „Sonstiges“ Pflicht)' : ' (Pflicht)'}<input class="inp" data-bind="ans.note" value="${esc(a.note)}" placeholder="kurz und knapp"></label></div>` : '';
+  return `${head}<div class="sb ${nok ? 'nok' : ''}"><div class="stack">${links}</div>${rechts}</div>`;
 }
+const missHtml = miss => miss.length ? miss.map(x => `<span>${ICON.warn} ${esc(x)}</span>`).join('') : `<span>${ICON.check} Vollständig</span>`;
+const stepFoot = miss => `<div class="missing grow ${miss.length ? '' : 'okk'}">${missHtml(miss)}</div><button class="btn ${miss.length ? '' : 'ok'}" ${miss.length ? 'disabled' : ''} data-act="doneStep">${miss.length ? ICON.lock : ICON.check} Schritt abschließen</button>`;
 function stepSummary(s, a) {
   if (s.type === 'parts') return a.st === 'none' ? 'Keine Teile' : partsTxt(a.parts || []);
   if (a.st === 'ok') return s.type === 'check' ? 'Ja' : 'OK';
   return `${s.type === 'check' ? 'Nein' : 'Nicht OK'}${a.reason ? ' · ' + a.reason : ''}${a.note ? ' · ' + a.note : ''}`;
 }
 function ceCard(c, d, locked) {
-  const L = c.checklist.ce || DEMO_CHECKLIST.ce; const req = ceRequired(c, d);
-  const f = (k, label, list) => `<div class="field">${label}${req ? ' (Pflicht)' : ''}${locked ? '' : `<div class="chips">${list.map(r => `<button class="chip" data-act="ceAdd" data-k="${k}" data-v="${esc(r)}">${esc(r)}</button>`).join('')}</div>`}
-    <textarea class="inp" data-bind="ce.${k}" ${locked ? 'disabled' : ''} placeholder="Tippen oder oben auswählen">${esc(d.ce?.[k])}</textarea></div>`;
-  return `<div class="card stack" style="outline:2px solid var(--bad)"><div class="row"><h2 class="grow">Texte für CE</h2><span class="badge b-def">${esc(flowOf(c, d))}</span></div>
-    <div class="small muted">Genau diese drei Felder brauchst du später in CE. Kurz halten, du tippst sie ab.</div>
-    ${f('desc', 'Description of Problem', L.description || [])}${f('cause', 'Cause of Problem', L.cause || [])}${f('sol', 'Solution of Problem', L.solution || [])}</div>`;
+  const L = c.checklist.ce || DEMO_CHECKLIST.ce, req = ceRequired(c, d);
+  const F = { desc: ['Description', L.description], cause: ['Cause', L.cause], sol: ['Solution', L.solution] }, k = ui.ce, [label, list] = F[k];
+  return `<div class="card stack need"><div class="row"><h2 class="grow">Texte für CE</h2><span class="badge b-def">${esc(flowOf(c, d))}</span></div>
+    <div class="small muted">Diese drei Felder tippst du später in CE ab. Kurz halten.</div>
+    ${tabs('ceTab', Object.entries(F).map(([x, [n]]) => [x, ((d.ce?.[x] || '').trim() ? '✓ ' : '') + n]), k)}
+    <div class="field">${label} of Problem${req ? ' (Pflicht)' : ''}${locked ? '' : `<div class="chips">${(list || []).map(r => `<button class="chip" data-act="ceAdd" data-k="${k}" data-v="${esc(r)}">${esc(r)}</button>`).join('')}</div>`}
+    <textarea class="inp" data-bind="ce.${k}" ${locked ? 'disabled' : ''} placeholder="Tippen oder oben auswählen">${esc(d.ce?.[k])}</textarea></div></div>`;
 }
 
 V.device = () => {
@@ -672,55 +672,55 @@ V.device = () => {
   const fam = mitFam(c) ? famObj(c, d.fam).name : ARTEN[c.art].name;
   const nextPhotoStep = idx === -1 ? -1 : steps.findIndex((s, i) => i >= idx && !d.ans[s.id]?.doneAt && ((s.photo && (d.ans[s.id]?.photos || []).length < s.photo && !d.ans[s.id]?.noPhoto?.on) || s.type === 'parts'));
   const allOkLabel = nextPhotoStep === idx ? '' : nextPhotoStep > idx ? `Alles OK bis Schritt ${nextPhotoStep + 1} (${steps[nextPhotoStep].type === 'parts' ? 'Teile' : 'Foto'})` : 'Alles OK';
-  const cards = steps.map((s, i) => {
+  const liste = steps.map((s, i) => {
     const a = d.ans[s.id] || {};
-    if (a.doneAt) return `<div class="card step-done"><span class="dot ${a.st === 'nok' ? '' : 'ok'}" style="${a.st === 'nok' ? 'background:var(--bad)' : ''}">${a.st === 'nok' ? '!' : ICON.check}</span><div class="grow"><b>${i + 1} · ${esc(s.q)}</b><div class="small muted">${esc(stepSummary(s, a))}${(a.photos || []).length ? ` · ${a.photos.length} Foto(s)` : ''}${a.noPhoto?.on ? ' · Foto nicht möglich' : ''}</div></div>
-      <div class="small muted" style="text-align:right">${fmtT(a.doneAt)}${i === lastDone && !locked && !d.bulk ? `<br><button class="btn ghost small" style="min-height:34px;padding:0" data-act="undoStep" data-id="${s.id}">rückgängig</button>` : ''}</div></div>`;
-    if (i === idx) return `<div class="card step-now">${stepBody(c, d, s, i, a)}</div>`;
-    return `<div class="card step-lock">${ICON.lock}<span>${i + 1} · ${esc(s.q)}</span></div>`;
+    if (a.doneAt) return `<div class="st done"><span class="dot ${a.st === 'nok' ? 'bad' : 'ok'}">${a.st === 'nok' ? '!' : ICON.check}</span><div class="main"><div>${i + 1} · ${esc(s.q)}</div><div class="small muted">${fmtT(a.doneAt)} · ${esc(stepSummary(s, a))}${(a.photos || []).length ? ` · ${nOf(a.photos.length, 'Foto', 'Fotos')}` : ''}${a.noPhoto?.on ? ' · Foto nicht möglich' : ''}</div></div>${i === lastDone && !locked && !d.bulk ? `<button class="btn ghost" data-act="undoStep" data-id="${s.id}">zurück</button>` : ''}</div>`;
+    return `<div class="st ${i === idx ? 'now' : 'lock'}"><span class="dot ${i === idx ? 'now' : 'lock'}">${i === idx ? i + 1 : ICON.lock}</span><div class="main"><div>${i + 1} · ${esc(s.q)}</div></div></div>`;
   }).join('');
-  let tail = '';
-  if (idx === -1) {
-    if (needsPassQ(c, d)) tail += `<div class="card stack" style="outline:2px solid var(--warn)"><h2>Auffälligkeit notiert. Gerät trotzdem bestanden?</h2><div class="small muted">Z. B. gerissene Isolierplatte, aber Kalibrierung in Ordnung → „Ja“. Die Notiz bleibt für den Travel Report.</div>
-      <div class="yn"><button class="btn ${d.pass === 'ja' ? 'ok' : 'sec'}" ${locked ? 'disabled' : ''} data-act="pass" data-v="ja">Ja, bestanden</button><button class="btn ${d.pass === 'nein' ? 'bad' : 'sec'}" ${locked ? 'disabled' : ''} data-act="pass" data-v="nein">Nein, durchgefallen</button></div></div>`;
-    if ((!needsPassQ(c, d) || d.pass) && devFail(c, d) && flowOf(c, d)) tail += ceCard(c, d, locked);
-    if (devDone(c, d)) {
-      const nextOpen = c.devices.find(x => !devDone(c, x) && x.id !== d.id);
-      tail += `<div class="card stack"><div class="row"><b class="grow">Ergebnis</b>${badge(devStatus(c, d))}</div>${flowOf(c, d) ? `<div class="small">Flow in CE: <b>${esc(flowOf(c, d))}</b></div>` : ''}
-        ${nextOpen ? `<button class="btn pri" data-act="openDev" data-id="${nextOpen.id}">Nächstes offenes Gerät: ${esc(nextOpen.sn)}</button>` : ''}<button class="btn sec" data-act="go" data-view="case">Zur Geräteliste</button></div>`;
-    } else if (devFail(c, d) && ceRequired(c, d)) tail += `<div class="lockinfo">${ICON.warn}<span>Bitte die drei CE-Texte ausfüllen, dann ist das Gerät erledigt.</span></div>`;
+  let mitte = '', bar = '';
+  if (idx !== -1) {
+    const a = d.ans[steps[idx].id] || {};
+    mitte = `<div class="card step-now">${stepBody(c, d, steps[idx], idx, a)}</div>`;
+    if (ui.dtab === 'check' && !locked) bar = stepFoot(stepMissing(steps[idx], a));
+  } else {
+    const yn = (v, n, cls) => `<button class="btn ${d.pass === v ? cls : 'sec'}" ${locked ? 'disabled' : ''} data-act="pass" data-v="${v}">${n}</button>`;
+    if (needsPassQ(c, d)) mitte += `<div class="card stack late-o"><h2>Auffälligkeit notiert. Trotzdem bestanden?</h2>${d.pass ? '' : '<div class="small muted">Z. B. gerissene Isolierplatte, aber Kalibrierung in Ordnung → „Ja“. Die Notiz bleibt für den Travel Report.</div>'}
+      <div class="yn">${yn('ja', 'Ja, bestanden', 'ok')}${yn('nein', 'Nein, durchgefallen', 'bad')}</div></div>`;
+    if ((!needsPassQ(c, d) || d.pass) && devFail(c, d) && flowOf(c, d)) mitte += ceCard(c, d, locked);
+    if (!mitte) mitte = `<div class="card row"><span class="dot ok">${ICON.check}</span><b class="grow">Alle Schritte erledigt</b></div>`;
+    if (d.bulk) mitte += `<div class="lockinfo">${ICON.lock}<span>Per Sammel-Abschluss „Alles OK“ erledigt (${fmtDT(d.bulk)}). Steht so im Bericht.</span></div>`;
+    const nextOpen = c.devices.find(x => !devDone(c, x) && x.id !== d.id);
+    bar = devDone(c, d) ? `<div class="hint row">${badge(devStatus(c, d))}<span class="small muted">${flowOf(c, d) ? `Flow in CE: <b>${esc(flowOf(c, d))}</b>` : ''}</span></div><button class="btn sec" data-act="go" data-view="case">Zur Geräteliste</button>${nextOpen ? `<button class="btn pri" data-act="openDev" data-id="${nextOpen.id}">Nächstes Gerät</button>` : ''}`
+      : `<span class="hint bad">${ICON.warn} ${needsPassQ(c, d) && !d.pass ? 'Bestanden: Ja oder Nein' : 'Noch die drei CE-Texte ausfüllen'}</span>`;
   }
-  return topbar(`SN ${d.sn}`, 'case') + `<main class="wrap">
-    <div class="card stack"><div class="row"><div class="grow"><h2>${esc(d.sn)}</h2><div class="small muted">${esc(d.typ || '')}${d.child ? ' · Child-Case ' + esc(d.child) : ''}</div></div><span class="badge b-run">${esc(fam)}</span></div>
-      ${locked ? (d.linie ? `<div class="small muted">${esc(d.linie)}</div>` : '') : `<div class="row wrap-r"><span class="small muted">Linie:</span>${[...new Set(c.devices.map(x => x.linie).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de', { numeric: true })).map(l => `<button class="chip ${d.linie === l ? 'on' : ''}" data-act="setLinie" data-v="${esc(l)}">${esc(l)}</button>`).join('')}<button class="chip" data-act="newLinie">+ Linie</button></div>`}
-      <div class="row wrap-r"><span class="small muted grow">${ARTEN[c.art].next}: <b style="color:var(--text)">${nextDue(c, d)}</b> (${intervalFor(c, d)} Monate)</span>${ivSelect('dev', d.interval, locked, 'wie Gerätetyp (' + famInterval(c, d.fam) + ')')}</div>
-      <div class="pills">${pills}</div><div class="small muted">${idx === -1 ? 'Alle Schritte erledigt' : `Schritt ${idx + 1} von ${steps.length}`}</div>
-      ${idx !== -1 && !locked && allOkLabel ? `<button class="btn ok big" data-act="allOk">${ICON.check} ${allOkLabel}</button>` : ''}</div>
-    ${d.bulk ? `<div class="lockinfo">${ICON.lock}<span>Per Sammel-Abschluss „Alles OK“ erledigt (${fmtDT(d.bulk)}). Steht so im Bericht.</span></div>` : ''}
-    ${cards}
-    <div class="card stack"><div class="row"><h2 class="grow">Weitere Fotos zum Gerät</h2><span class="small muted">optional, erscheinen im Bericht</span></div>${photoGrid(d.photos, 0, 'dev', locked)}</div>
-    ${tail}
-  </main>`;
+  const check = `<div class="geraet ${idx !== -1 && d.ans[steps[idx].id]?.st === 'nok' ? 'fokus' : ''}"><div class="card stack gh"><div class="row"><div class="grow"><h2>${esc(d.sn)}</h2><div class="small muted">${[d.typ, d.linie, d.child].filter(Boolean).map(esc).join(' · ')}</div></div><span class="badge b-run">${esc(fam)}</span></div>
+      <div><div class="pills">${pills}</div><div class="row"><span class="small muted grow">${idx === -1 ? 'Alle Schritte erledigt' : `Schritt ${idx + 1} von ${steps.length}`}</span>
+      ${idx !== -1 && !locked && allOkLabel ? `<button class="btn sec" data-act="allOk">${ICON.check} ${allOkLabel}</button>` : ''}</div></div></div>
+    <div class="mitte">${mitte}</div><div class="card gl">${pg(`st-${d.id}-${idx}`, liste, 'sts', idx === -1 ? 0 : idx)}</div></div>`;
+  const linien = [...new Set(c.devices.map(x => x.linie).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de', { numeric: true }));
+  const info = `<div class="two"><div class="card stack"><h2>Linie</h2>${locked ? `<div>${esc(d.linie || 'Keine Linie')}</div>` : `<div class="chips">${linien.map(l => `<button class="chip ${d.linie === l ? 'on' : ''}" data-act="setLinie" data-v="${esc(l)}">${esc(l)}</button>`).join('')}<button class="chip" data-act="newLinie">+ Linie</button></div>`}</div>
+    <div class="card stack"><h2>${ARTEN[c.art].next}</h2><div class="row"><span class="grow"><b>${nextDue(c, d)}</b> <span class="small muted">(${intervalFor(c, d)} Monate)</span></span>${ivSelect('dev', d.interval, locked, 'wie Gerätetyp (' + famInterval(c, d.fam) + ')')}</div></div></div>`;
+  const fotos = `<div class="card stack fill"><div><h2>Weitere Fotos zum Gerät</h2><div class="small muted">Optional, erscheinen im Bericht.</div></div>${photoGrid(d.photos, 0, 'dev', locked, 'ph-dev')}</div>`;
+  return topbar(`SN ${d.sn}`.replace('SN SN', 'SN'), 'case') + `<main class="wrap">${tabs('dtab', [['check', 'Checkliste'], ['fotos', `Fotos${(d.photos || []).length ? ` (${d.photos.length})` : ''}`], ['info', 'Linie &amp; Intervall']], ui.dtab)}
+    ${{ check, fotos, info }[ui.dtab]}</main>${bar ? `<div class="bar">${bar}</div>` : ''}`;
 };
 
 V.ue = () => {
   const c = cur(); const u = c.ue; const locked = !!u.doneAt;
   const yn = (f, val) => `<div class="yn"><button class="btn ${val === 'ja' ? 'ok' : 'sec'}" ${locked ? 'disabled' : ''} data-act="ue" data-f="${f}" data-v="ja">Ja</button><button class="btn ${val === 'nein' ? 'warn' : 'sec'}" ${locked ? 'disabled' : ''} data-act="ue" data-f="${f}" data-v="nein">Nein</button></div>`;
   const miss = ueMissing(u);
-  return topbar('Übergabe-Check', 'case') + `<main class="wrap">
-    <div><h1>Übergabe-Check</h1><div class="muted small">Daraus wird der Satz, den der Kunde bestätigt.</div></div>
-    <div class="card stack"><h2>Funktionstest durchgeführt?</h2>${yn('funk', u.funk)}
-      ${u.funk === 'nein' ? `<label class="field">Warum nicht? (Pflicht)<input class="inp" data-bind="ue.funkText" value="${esc(u.funkText)}" ${locked ? 'disabled' : ''}></label>` : ''}</div>
-    <div class="card stack" style="outline:2px solid var(--warn)"><h2>Unter realen Produktionsbedingungen getestet?</h2>${yn('prod', u.prod)}
-      ${u.prod === 'nein' ? `<div class="field">Warum nicht? (Pflicht)<div class="chips">${PROD_REASONS.map(r => `<button class="chip ${u.prodReason === r ? 'on' : ''}" ${locked ? 'disabled' : ''} data-act="ue" data-f="prodReason" data-v="${esc(r)}">${esc(r)}</button>`).join('')}</div></div>
-      ${u.prodReason === 'Sonstiges' ? `<label class="field">Beschreibung<input class="inp" data-bind="ue.prodText" value="${esc(u.prodText)}"></label>` : ''}
-      <label class="field">Ersatzweise getestet als (Pflicht)<input class="inp" data-bind="ue.ersatz" value="${esc(u.ersatz)}" placeholder="z. B. Probelauf im Leerlauf, 15 Min., ohne Störung" ${locked ? 'disabled' : ''}></label>` : ''}</div>
-    <div class="card stack"><h2>Nachweis vom laufenden Gerät</h2><div class="small muted">Am besten mit Display oder Messwerten im Bild.</div>
-      ${photoGrid(u.photos, u.noPhoto?.on ? 0 : 1, 'ue', locked)}${!locked && (!(u.photos || []).length || u.noPhoto?.on) ? noPhotoBox(u.noPhoto, 'ue') : ''}</div>
-    <div class="card stack"><div class="lbl" style="color:var(--accentfg)">So steht's im Bericht</div><div class="quote" id="ue-sentence">„${esc(ueSentence(c))}“</div></div>
-  </main>
-  <div class="bar"><div class="in"><span class="hint ${miss.length ? 'bad' : 'ok'}" id="ue-hint">${locked ? ICON.check + ' Abgeschlossen ' + fmtT(u.doneAt) : miss.length ? ICON.warn + ' ' + esc(miss[0]) + (miss.length > 1 ? ` (+${miss.length - 1})` : '') : ICON.check + ' Alles vollständig'}</span>
-    ${locked ? `${c.closed?.at ? '' : '<button class="btn sec" data-act="ueReopen">Bearbeiten</button>'}<button class="btn pri" data-act="goSign">Zum Abschluss</button>` : `<button class="btn ${miss.length ? '' : 'ok'}" ${miss.length ? 'disabled' : ''} data-act="ueDone" id="ue-btn">Übergabe abschließen</button>`}</div></div>`;
+  const frage = (t, f, val, mehr, cls = '') => `<div class="card stack ${cls}"><h2>${t}</h2>${yn(f, val)}${mehr}</div>`;
+  return topbar('Übergabe-Check', 'case') + `<main class="wrap"><div class="two">
+    <div class="spalte">${frage('Funktionstest durchgeführt?', 'funk', u.funk, u.funk === 'nein' ? `<label class="field">Warum nicht? (Pflicht)<input class="inp" data-bind="ue.funkText" value="${esc(u.funkText)}" ${locked ? 'disabled' : ''}></label>` : '')}
+    ${frage('Unter realen Produktionsbedingungen getestet?', 'prod', u.prod, u.prod === 'nein' ? `<div class="field">Warum nicht? (Pflicht)<div class="chips">${PROD_REASONS.map(r => `<button class="chip ${u.prodReason === r ? 'on' : ''}" ${locked ? 'disabled' : ''} data-act="ue" data-f="prodReason" data-v="${esc(r)}">${esc(r)}</button>`).join('')}</div></div>
+      ${u.prodReason === 'Sonstiges' ? `<label class="field">Beschreibung<input class="inp" data-bind="ue.prodText" value="${esc(u.prodText)}" ${locked ? 'disabled' : ''}></label>` : ''}
+      <label class="field">Ersatzweise getestet als (Pflicht)<input class="inp" data-bind="ue.ersatz" value="${esc(u.ersatz)}" placeholder="z. B. Probelauf im Leerlauf, 15 Min., ohne Störung" ${locked ? 'disabled' : ''}></label>` : '', u.prod === 'nein' ? 'late-o' : '')}</div>
+    <div class="spalte"><div class="card stack"><div><h2>Nachweis vom laufenden Gerät</h2><div class="small muted">Am besten mit Display oder Messwerten im Bild.</div></div>
+      ${u.noPhoto?.on && !(u.photos || []).length ? '' : photoGrid(u.photos, u.noPhoto?.on ? 0 : 1, 'ue', locked)}${!locked && (!(u.photos || []).length || u.noPhoto?.on) ? noPhotoBox(u.noPhoto, 'ue') : ''}</div>
+    <div class="card stack"><div class="lbl">So steht's im Bericht</div><div class="quote" id="ue-sentence">„${esc(ueSentence(c))}“</div></div></div>
+  </div></main>
+  <div class="bar"><span class="hint ${miss.length ? 'bad' : 'ok'}" id="ue-hint">${locked ? ICON.check + ' Abgeschlossen ' + fmtT(u.doneAt) : miss.length ? ICON.warn + ' ' + esc(miss[0]) + (miss.length > 1 ? ` (+${miss.length - 1})` : '') : ICON.check + ' Alles vollständig'}</span>
+    ${locked ? `${c.closed?.at ? '' : '<button class="btn sec" data-act="ueReopen">Bearbeiten</button>'}<button class="btn pri" data-act="goSign">Zum Abschluss</button>` : `<button class="btn ${miss.length ? '' : 'ok'}" ${miss.length ? 'disabled' : ''} data-act="ueDone" id="ue-btn">Übergabe abschließen</button>`}</div>`;
 };
 
 function counts(c) { const r = { ok: 0, note: 0, fail: 0 }; c.devices.forEach(d => r[devStatus(c, d)] = (r[devStatus(c, d)] || 0) + 1); return r; }
@@ -734,44 +734,51 @@ V.sign = () => {
       <div class="grid3"><div class="val ok" style="outline:0"><b>${k.ok}</b><small>OK</small></div><div class="val" style="background:var(--warnbg)"><b style="color:var(--warnfg)">${k.note}</b><small>OK mit Hinweis</small></div><div class="val bad" style="outline:0"><b>${k.fail}</b><small>nicht bestanden</small></div></div>
       <div class="quote small">${esc(ueSentence(c))}</div></div>
   </main>
-  <div class="bar"><div class="in"><span class="hint muted small">Danach: PDF${ARTEN[c.art].flow ? ' + CE-Übertragung' : ''}</span><button class="btn ok" data-act="doClose">Einsatz abschließen</button></div></div>`;
+  <div class="bar"><span class="hint muted">Danach: PDF${ARTEN[c.art].flow ? ' + CE-Übertragung' : ''}</span><button class="btn ok" data-act="doClose">Einsatz abschließen</button></div>`;
 };
 
 function copyField(label, text, id) {
-  return `<div class="field">${label}<div class="row" style="align-items:flex-start"><div class="quote grow" style="font-size:19px;font-weight:600;color:var(--text);white-space:pre-wrap" id="${id}">${esc(text)}</div>
+  return `<div class="field">${label}<div class="row" style="align-items:flex-start"><div class="quote grow copy" id="${id}">${esc(text)}</div>
     <button class="btn sec" data-act="copy" data-target="${id}" aria-label="${label} kopieren">${ICON.copy} Kopieren</button></div></div>`;
 }
 V.done = () => {
   const c = cur(); const k = counts(c);
   const mitFlow = !!ARTEN[c.art].flow, byFlow = {}; if (mitFlow) c.devices.forEach(d => (byFlow[flowOf(c, d)] = byFlow[flowOf(c, d)] || []).push(d));
   const fails = c.devices.filter(d => devFail(c, d) && (mitFlow || Object.values(d.ce || {}).some(Boolean)));
-  return topbar('Bericht', 'case') + `<main class="wrap">
-    <div class="card stack" style="outline:2px solid var(--ok)"><div class="row"><span class="dot ok">${ICON.check}</span><h2 class="grow">Abgeschlossen &amp; gesperrt</h2></div>
-      <div class="small muted">Abgeschlossen am ${fmtDT(c.closed.at)} · ${k.ok} OK, ${k.note} mit Hinweis, ${k.fail} nicht bestanden</div></div>
-    <button class="btn pri big" data-act="pdf">PDF-Bericht teilen / speichern</button>
-    ${bk.dirtySince ? `<div class="card stack" style="outline:2px solid var(--warn)"><h2>Einsatz sichern</h2><div class="small muted">Dieser Stand liegt bisher nur auf dem iPad. Am besten jetzt gleich sichern.</div><button class="btn sec" data-act="backup">Alles sichern (eine Datei)</button></div>` : ''}
+  const nt = c.nachtraege || [], on = ui.rtab === 'ce' && !fails.length ? 'bericht' : ui.rtab;
+  const R = {
+    bericht: () => `<div class="two"><div class="spalte"><div class="card stack ok-o"><div class="row"><span class="dot ok">${ICON.check}</span><h2 class="grow">Abgeschlossen &amp; gesperrt</h2></div>
+      <div class="small muted">Abgeschlossen am ${fmtDT(c.closed.at)} · ${k.ok} OK, ${k.note} mit Hinweis, ${k.fail} nicht bestanden</div><button class="btn pri" data-act="pdf">PDF-Bericht teilen / speichern</button></div>
+    ${bk.dirtySince ? `<div class="card stack late-o"><h2>Einsatz sichern</h2><div class="small muted">Dieser Stand liegt bisher nur auf dem iPad. Am besten jetzt gleich sichern.</div><button class="btn sec" data-act="backup">Alles sichern (eine Datei)</button></div>` : ''}</div>
     <div class="card stack"><h2>${mitFlow ? 'CE-Übertragung' : 'Geräteliste'}</h2>
-      ${Object.entries(byFlow).map(([f, list]) => `<div class="row"><b class="grow" style="font-family:ui-monospace,Menlo,monospace">${esc(f)}</b><span class="badge ${f.includes('failed') || f.includes('defective') ? 'b-def' : 'b-ok'}">${list.length} Gerät${list.length === 1 ? '' : 'e'}</span></div>`).join('')}
-      <div class="small muted">${mitFlow ? 'Die Geräte ohne Texte jagst du einfach über den passenden Flow. Für die Geräte unten trägst du die drei Felder ein.' : `Für ${ARTEN[c.art].name} gibt es keinen Flow. Das trägst du selbst in CE ein.`}</div>
-      <button class="btn sec" data-act="csv">Liste als CSV (Excel) teilen</button></div>
-    ${fails.map((d, i) => `<div class="card stack" style="outline:2px solid var(--bad)">
-      <div class="row"><div class="grow"><div style="font-size:22px;font-weight:700">${esc(d.child || 'ohne Child-Case')}</div><div class="small muted">SN ${esc(d.sn)} · ${esc(d.typ || '')}</div></div>${mitFlow ? `<span class="badge b-def">${esc(flowOf(c, d))}</span>` : ''}</div>
-      ${copyField('Description of Problem', d.ce?.desc || '–', 'cd' + i)}${copyField('Cause of Problem', d.ce?.cause || '–', 'cc' + i)}${copyField('Solution of Problem', d.ce?.sol || '–', 'cs' + i)}</div>`).join('')}
-    <div class="card stack"><div class="lbl">Nachträge</div>
-      ${(c.nachtraege || []).map(n => `<div class="small"><b>${fmtDT(n.at)}</b> · ${esc(n.text)}</div>`).join('') || '<div class="small muted">Keine. Nachträge erscheinen im PDF mit eigenem Zeitstempel.</div>'}
-      <button class="btn sec" data-act="nachtrag">+ Nachtrag hinzufügen</button></div>
-  </main>`;
+      ${Object.entries(byFlow).map(([f, list]) => `<div class="row"><b class="grow mono">${esc(f)}</b><span class="badge ${f.includes('failed') || f.includes('defective') ? 'b-def' : 'b-ok'}">${list.length} Gerät${list.length === 1 ? '' : 'e'}</span></div>`).join('')}
+      <div class="small muted">${mitFlow ? `Die Geräte jagst du über den passenden Flow.${fails.length ? ' Die Texte zum Abtippen stehen unter „CE-Texte“.' : ''}` : `Für ${ARTEN[c.art].name} gibt es keinen Flow. Das trägst du selbst in CE ein.`}</div>
+      <button class="btn sec" data-act="csv">Liste als CSV (Excel) teilen</button></div></div>`,
+    ce: () => pg('ce', fails.map((d, i) => `<div class="card stack need"><div class="row"><div class="grow"><h2>${esc(d.child || 'ohne Child-Case')}</h2><div class="small muted">SN ${esc(d.sn)} · ${esc(d.typ || '')}</div></div>${mitFlow ? `<span class="badge b-def">${esc(flowOf(c, d))}</span>` : ''}</div>
+      ${copyField('Description of Problem', d.ce?.desc || '–', 'cd' + i)}${copyField('Cause of Problem', d.ce?.cause || '–', 'cc' + i)}${copyField('Solution of Problem', d.ce?.sol || '–', 'cs' + i)}</div>`).join(''), 'cols'),
+    nt: () => `<div class="card stack fill"><div class="row"><div class="grow"><h2>Nachträge</h2><div class="small muted">Erscheinen im PDF mit eigenem Zeitstempel.</div></div><button class="btn sec" data-act="nachtrag">+ Nachtrag hinzufügen</button></div>
+      ${pg('nt', nt.map(n => `<div><b>${fmtDT(n.at)}</b><br>${esc(n.text)}</div>`).join('') || '<div class="small muted">Keine.</div>')}</div>`
+  };
+  return topbar('Bericht', 'case') + `<main class="wrap">${tabs('rtab', [['bericht', 'Bericht'], ...(fails.length ? [['ce', `CE-Texte (${fails.length})`]] : []), ['nt', `Nachträge${nt.length ? ` (${nt.length})` : ''}`]], on)}${R[on]()}</main>`;
 };
 
 /* ------------------------------------------------------------ Render */
 function render() {
-  if (!TABS[ui.view] && ui.view !== 'newcase' && (!cur() || cur().v !== 2)) ui.view = 'home';
+  if (ui.view === 'kunde' ? !curKunde() : !TABS[ui.view] && ui.view !== 'newcase' && (!cur() || cur().v !== 2)) ui.view = ui.view === 'kunde' ? 'kunden' : 'home';
   if (ui.view === 'edit' && cur().closed?.at) ui.view = 'case';
   if (TABS[ui.view]) ui.tab = ui.view;
   if (ui.view === 'device' && !curDev()) ui.view = 'case';
+  const wo = [ui.view, ui.caseId, ui.devId, ui.ctab, ui.dtab, ui.rtab].join(), alt = {};
+  if (wo === letzterOrt) document.querySelectorAll('.wrap,[data-pg]').forEach(el => alt[el.dataset.pg || 'seite'] = el.scrollTop);
+  letzterOrt = wo;
   $('#app').innerHTML = V[ui.view]();
+  document.querySelectorAll('.wrap,[data-pg]').forEach(el => {
+    const k = el.dataset.pg || 'seite', ziel = el.children[+el.dataset.show];
+    el.scrollTop = alt[k] ?? (el.dataset.show && ziel ? ziel.offsetTop - el.offsetTop - ziel.offsetHeight : 0);   // Schrittliste: aktueller Schritt sichtbar
+  });
 }
-function go(view) { ui.view = view; render(); window.scrollTo(0, 0); }
+let letzterOrt = '';
+function go(view) { ui.view = view; ui.keep = ''; letzterOrt = ''; render(); }
 
 function modal(html) {
   const m = $('#modal'); m.innerHTML = `<div class="sheet">${html}</div>`; m.hidden = false;
@@ -785,6 +792,34 @@ function modal(html) {
       if (err) { const el = m.querySelector(`[name=${err}]`); el.focus(); el.style.outline = '2px solid #B42318'; return; }
       m.hidden = true; res({ action: b.dataset.m, ...vals });
     };
+  });
+}
+
+// Kalender: erster und letzter Tag antippen, ein Tipp auf die KW nimmt Montag bis Freitag. Liefert { von, bis } oder null.
+function kalender(von, bis) {
+  const m = $('#modal'); let mon = (von || today()).slice(0, 7), offen = false;
+  return new Promise(res => {
+    const ende = v => { m.hidden = true; m.onclick = null; res(v); };
+    const draw = () => {
+      const start = monday(mon + '-01'), d0 = dayOf(mon + '-01');
+      const wochen = Array.from({ length: 6 }, (_, w) => { const mo = addDays(start, w * 7);
+        return `<button class="kw" data-kw="${mo}" aria-label="${kwName(mo)}, Montag bis Freitag">${kwOf(mo).kw}</button>` + Array.from({ length: 7 }, (_, i) => { const t = addDays(mo, i);
+          return `<button data-tag="${t}" class="${[t.slice(0, 7) !== mon ? 'fremd' : '', t === today() ? 'heute' : '', von && t >= von && t <= bis ? 'in' : '', t === von ? 'a' : '', t === bis ? 'b' : ''].join(' ')}"><span>${+t.slice(8)}</span></button>`; }).join(''); }).join('');
+      m.innerHTML = `<div class="sheet"><div class="row"><button class="btn sec eck" data-mon="-1" aria-label="Voriger Monat">‹</button><h2 class="grow mitte-t">${d0.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' })}</h2><button class="btn sec eck" data-mon="1" aria-label="Nächster Monat">›</button></div>
+        <div class="kal">${['KW', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map(t => `<i>${t}</i>`).join('')}${wochen}</div>
+        <div class="kal-t"><b>${von ? terminTxt({ von, bis }) : 'Noch kein Termin'}</b><span class="small muted">${offen ? 'Jetzt den letzten Tag antippen, oder gleich übernehmen.' : 'Ersten Tag antippen, dann den letzten.'}</span></div>
+        <div class="grid3"><button class="btn sec" data-k="ab">Abbrechen</button><button class="btn sec" data-k="leer">Kein Termin</button><button class="btn pri" data-k="ok" ${von ? '' : 'disabled'}>Übernehmen</button></div></div>`;
+    };
+    m.onclick = e => {
+      const b = e.target.closest('button'); if (e.target === m) return ende(null); if (!b || b.disabled) return;
+      const { mon: s, tag, kw, k } = b.dataset;
+      if (k) return ende(k === 'ok' ? { von, bis } : k === 'leer' ? { von: '', bis: '' } : null);
+      if (s) { const d = dayOf(mon + '-01'); d.setMonth(d.getMonth() + +s); mon = iso(d).slice(0, 7); }
+      if (kw) { von = kw; bis = addDays(kw, 4); offen = false; }
+      if (tag) { if (offen && tag >= von) { bis = tag; offen = false; } else { von = bis = tag; offen = true; } }
+      draw();
+    };
+    draw(); m.hidden = false;
   });
 }
 
@@ -803,7 +838,7 @@ async function evModal(titel, e, nurZeit, loeschen) {
     ${nurZeit ? '' : `<label class="field">Zeit danach zählt als<select class="inp" name="kat"><option value="auto">Automatisch (passend zum Eintrag)</option>${[...Object.entries(KAT), ['', 'Zählt nicht']].map(([k, n]) => `<option value="${k}" ${e.kat === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
     <label class="field">Eigener Text (nur bei „Anderes“)<input class="inp" name="txt" value="${esc(e.txt)}" placeholder="z. B. Ankunft Werkstatt"></label>`}
     <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok" data-req="t">Übernehmen</button></div>
-    ${loeschen ? '<button class="btn ghost" style="color:var(--bad)" data-m="del">Eintrag löschen</button>' : ''}`);
+    ${loeschen ? '<button class="btn ghost bad-l" data-m="del">Eintrag löschen</button>' : ''}`);
   if (!r || r.action === 'del') return r && 'del';
   const a = r.a || e.a, out = { a, t: r.t.slice(0, 5) };
   if (r.kat !== undefined && r.kat !== 'auto') out.kat = r.kat;
@@ -812,16 +847,24 @@ async function evModal(titel, e, nurZeit, loeschen) {
 }
 
 const ACT = {
-  noop() { },
-  go(ds) { if (ds.view === 'case') ui.devId = null; if (TABS[ds.view]) ui.search = ''; go(ds.view); },
-  open(ds) { ui.caseId = ds.id; ui.search = ''; ui.filter = 'alle'; ui.selecting = false; ui.selected.clear(); go('case'); },
+  ctab(ds) { ui.ctab = ds.k; go('case'); },
+  dtab(ds) { ui.dtab = ds.k; render(); },
+  rtab(ds) { ui.rtab = ds.k; render(); },
+  ceTab(ds) { ui.ce = ds.k; render(); },
+  openKunde(ds) { ui.kunde = ds.k; go('kunde'); },
+  async pickTermin(ds, b) {
+    const r = await kalender(ds.von, ds.bis); if (!r) return;
+    Object.assign(b.dataset, r, { woche: r.von ? monday(r.von) : '' }); b.innerHTML = terminFeld(r);
+  },
+  go(ds) { if (ds.view === 'case' && ui.view === 'device') { ui.devId = null; ui.ctab = 'dev'; } if (TABS[ds.view]) ui.search = ''; go(ds.view); },
+  open(ds) { ui.caseId = ds.id; ui.search = ''; ui.filter = 'alle'; ui.selecting = false; ui.selected.clear(); ui.ctab = 'dev'; ui.rtab = 'bericht'; go('case'); },
   async delOld(ds) { if (!confirm('Testeinsatz aus Version 0.1 löschen?')) return; for (const p of await DB.all('photos')) if (p.caseId === ds.id) await DB.del('photos', p.id); await DB.del('cases', ds.id); cases = cases.filter(x => x.id !== ds.id); render(); },
   pickArt(ds) { document.querySelectorAll('#nc-art .chip').forEach(b => b.classList.toggle('on', b.dataset.k === ds.k)); },
   newCase(ds) { const k = ds.id && kundenListe().find(k => k.list[0].id === ds.id); ui.prefill = k ? { kunde: k.kunde, land: k.land, adr: k.adr, kontakt: k.kontakt, resp: k.resp } : null; go('newcase'); },
   async createCase() {
     const f = readForm();
     const c = { v: 2, id: uid(), createdAt: Date.now(), ...f, checklist: clone({ ...CHECKLIST, logo: undefined }), times: {}, zustand: { vorher: {}, nachher: {} }, devices: [], ue: {}, closed: null, korrekturen: [], nachtraege: [], intervals: loadIntervals(f.kunde, f.art) };
-    cases.push(c); await save(c, true); ui.caseId = c.id; ui.search = ''; ui.filter = 'alle'; go('case');
+    cases.push(c); await save(c, true); ui.caseId = c.id; ui.search = ''; ui.filter = 'alle'; ui.ctab = 'dev'; go('case');
   },
   async saveCase() {
     const c = cur(), f = readForm(), artNeu = f.art !== c.art;
@@ -912,7 +955,7 @@ const ACT = {
     if (!c.closed?.at && !unlocked(c)) { toast('Erst „Einsatz starten“ und Foto „Kundenzustand vorher“'); return; }
     if (ui.selecting) { ACT.sel(ds); return; }
     ui.devId = ds.id; const d = curDev(); if (!d.linie && c.lastLinie && !c.closed?.at) { d.linie = c.lastLinie; save(); }
-    ui.search = ''; go('device');
+    ui.search = ''; ui.dtab = 'check'; ui.ce = 'desc'; go('device');
   },
   ans(ds) {
     const s = curStep(); if (!s) return; const a = stepAns();
@@ -921,11 +964,11 @@ const ACT = {
       if (ds.v === 'none') delete a.parts;
       if (ds.v === 'ok') { delete a.reason; delete a.note; if (!s.photo) { delete a.noPhoto; } }
       // OK ohne weitere Pflichtangaben → Schritt sofort abschließen (spart einen Tipper)
-      if (ds.v === 'ok' && !stepMissing(s, a).length) { a.doneAt = Date.now(); save(); render(); scrollToNow(); return; }
+      if (ds.v === 'ok' && !stepMissing(s, a).length) { a.doneAt = Date.now(); save(); render(); return; }
     } else a[ds.f] = ds.v;
     save(); render();
   },
-  doneStep() { const s = curStep(); const a = stepAns(); if (!s || stepMissing(s, a).length) return; a.doneAt = Date.now(); save(); render(); scrollToNow(); },
+  doneStep() { const s = curStep(); const a = stepAns(); if (!s || stepMissing(s, a).length) return; a.doneAt = Date.now(); save(); render(); },
   allOk() {
     const c = cur(), d = curDev(); const now = Date.now(); let n = 0;
     for (const s of stepsFor(c, d)) {
@@ -935,7 +978,7 @@ const ACT = {
       if (s.photo && (a.photos || []).length < s.photo && !(a.noPhoto?.on && (a.noPhoto.reason || '').trim())) break;
       a.st = 'ok'; a.doneAt = now; n++;
     }
-    save(); render(); scrollToNow(); if (n) toast(`${n} Punkt(e) als OK abgeschlossen`);
+    save(); render(); if (n) toast(`${n} Punkt(e) als OK abgeschlossen`);
   },
   partAdd(ds) { const a = stepAns(); a.parts = a.parts || []; const p = a.parts.find(x => x.name === ds.v); if (p) p.qty++; else a.parts.push({ name: ds.v, qty: 1 }); a.st = 'ok'; save(); render(); },
   partFree() { const v = ($('#part-free')?.value || '').trim(); if (!v) return; ACT.partAdd({ v }); },
@@ -965,7 +1008,7 @@ const ACT = {
     try { b = await buildBackup(); } catch (e) { console.error(e); end(); alert('Sicherung fehlgeschlagen: ' + e.message); return; }
     // Zweiter Tipp nötig: Safari öffnet das Teilen-Menü nur direkt nach einer Berührung
     const r = await modal(`<h2>Sicherung ist bereit</h2><div>${nOf(b.cases, 'Einsatz', 'Einsätze')}, ${nOf(b.photos, 'Foto', 'Fotos')} · ${fmtMB(b.blob.size)}</div>
-      ${b.missing ? `<div class="lockinfo" style="background:var(--warnbg);color:var(--warnfg)">${ICON.warn}<span>${nOf(b.missing, 'Foto fehlt', 'Fotos fehlen')} schon im Speicher des Geräts und ${b.missing === 1 ? 'ist' : 'sind'} nicht in der Sicherung.</span></div>` : ''}
+      ${b.missing ? `<div class="lockinfo warnbox">${ICON.warn}<span>${nOf(b.missing, 'Foto fehlt', 'Fotos fehlen')} schon im Speicher des Geräts und ${b.missing === 1 ? 'ist' : 'sind'} nicht in der Sicherung.</span></div>` : ''}
       <div class="small muted">Gleich im Teilen-Menü: „In Dateien sichern“ oder per AirDrop auf den Mac. Erst danach gilt die Sicherung als gemacht.</div>
       <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok">Datei speichern</button></div>`);
     const d = new Date(b.at), name = `ServiceNotes-Sicherung_${fmtD(b.at).split('.').reverse().join('-')}_${pad(d.getHours())}${pad(d.getMinutes())}.zip`;
@@ -995,7 +1038,6 @@ const ACT = {
     await DB.del('cases', c.id); cases = cases.filter(x => x.id !== c.id); go(ui.tab);
   }
 };
-function scrollToNow() { const el = document.querySelector('.step-now') || document.querySelector('main .card:last-of-type'); el && el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
 
 /* ------------------------------------------------------------ Eingaben */
 function setBind(path, value, el) {
@@ -1007,8 +1049,8 @@ function setBind(path, value, el) {
   obj[rest[rest.length - 1]] = value; save();
   if (root === 'ans') {
     const s = curStep(); if (!s) return; const miss = stepMissing(s, stepAns());
-    const box = document.querySelector('.step-now .missing'), btn = document.querySelector('[data-act=doneStep]');
-    if (box) { box.className = 'missing grow ' + (miss.length ? '' : 'okk'); box.innerHTML = miss.length ? miss.map(x => `<span>${ICON.warn} ${esc(x)}</span>`).join('') : `<span>${ICON.check} Vollständig</span>`; }
+    const box = document.querySelector('.bar .missing'), btn = document.querySelector('[data-act=doneStep]');
+    if (box) { box.className = 'missing grow ' + (miss.length ? '' : 'okk'); box.innerHTML = missHtml(miss); }
     if (btn) { btn.disabled = !!miss.length; btn.className = 'btn ' + (miss.length ? '' : 'ok'); btn.innerHTML = `${miss.length ? ICON.lock : ICON.check} Schritt abschließen`; }
   }
   if (root === 'ue') {
@@ -1017,12 +1059,23 @@ function setBind(path, value, el) {
     if (h) { h.className = 'hint ' + (miss.length ? 'bad' : 'ok'); h.innerHTML = miss.length ? ICON.warn + ' ' + esc(miss[0]) + (miss.length > 1 ? ` (+${miss.length - 1})` : '') : ICON.check + ' Alles vollständig'; }
     if (b) { b.disabled = !!miss.length; b.className = 'btn ' + (miss.length ? '' : 'ok'); }
   }
-  if (root === 'vorher' || root === 'nachher') { clearTimeout(setBind.t); setBind.t = setTimeout(() => { const y = scrollY; render(); scrollTo(0, y); const i = document.querySelector(`[data-bind="${path}"]`); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 700); }
+  if (root === 'vorher' || root === 'nachher') ui.keep = root;   // Karte bleibt stehen, solange getippt wird
 }
 document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (!b || b.disabled) return; e.preventDefault(); ACT[b.dataset.act]?.(b.dataset, b); });
+// Vom Home-Bildschirm gestartet meldet iPadOS die Höhe ohne Statusleiste, unten bliebe ein leerer Streifen. Nur im Vollbild ausgleichen, nicht im kleinen Fenster.
+function hoehe() {
+  const a = Math.max(screen.width, screen.height), b = Math.min(screen.width, screen.height), h = innerWidth === a ? b : innerWidth === b ? a : 0;
+  const st = document.documentElement.style, tippt = document.activeElement?.matches('input,textarea,select') && st.getPropertyValue('--app-h'); // offene Tastatur verkleinert die gemeldete Höhe
+  if (navigator.standalone && h && (tippt || h - innerHeight < 60)) st.setProperty('--app-h', h + 'px'); else st.removeProperty('--app-h');
+}
+window.addEventListener('resize', hoehe); hoehe();
+// iPadOS schiebt die Seite für die Tastatur hoch: danach wieder an den Anfang
+document.addEventListener('focusout', () => setTimeout(() => { if (!document.activeElement?.matches('input,textarea,select')) { window.scrollTo(0, 0); hoehe(); } }, 60));
 document.addEventListener('input', e => { const el = e.target; if (el.dataset.bind) setBind(el.dataset.bind, el.value, el); });
 document.addEventListener('change', async e => {
   const el = e.target;
+  // Nach dem Tippen neu zeichnen, aber einen Tipp auf den nächsten Knopf vorher durchlassen
+  if (/^(vorher|nachher|ce)\./.test(el.dataset.bind || '')) { const v = ui.view; setTimeout(() => { ui.keep = ''; if (ui.view === v && !document.activeElement?.matches('input,textarea')) render(); }, 250); return; }
   if (el.dataset.kunde !== undefined) {
     const k = kundenListe().find(k => k.kunde.toLowerCase() === el.value.trim().toLowerCase()); if (!k) return; el.value = k.kunde;
     const set = (id, v) => { const i = $('#nc-' + id); if (v && !i.value.trim()) i.value = v; };
