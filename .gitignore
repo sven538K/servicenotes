@@ -3,5 +3,6 @@ privat/
 *Checklisten*.json
 *.xlsx
 *.pdf
+*.zip
 testausgabe/
 .DS_Store

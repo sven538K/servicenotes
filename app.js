@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.3.4';
+const APP_VERSION = '0.4.0';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -39,7 +39,15 @@ const DB = {
   tx(store, mode, fn) {
     return new Promise((res, rej) => {
       const t = this.db.transaction(store, mode); const req = fn(t.objectStore(store));
-      t.oncomplete = () => res(req && req.result); t.onerror = () => rej(t.error);
+      t.oncomplete = () => res(req && req.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error || new Error('Speicher voll?'));
+    });
+  },
+  // Einsätze und Fotos in EINER Transaktion: entweder alles oder nichts
+  putAll(cs, ps) {
+    return new Promise((res, rej) => {
+      const t = this.db.transaction(['cases', 'photos'], 'readwrite');
+      t.oncomplete = () => res(); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error || new Error('Speicher voll?'));
+      ps.forEach(p => t.objectStore('photos').put(p)); cs.forEach(c => t.objectStore('cases').put(c));
     });
   },
   all(s) { return this.tx(s, 'readonly', o => o.getAll()); },
@@ -94,11 +102,88 @@ const curDev = () => cur()?.devices.find(d => d.id === ui.devId);
 let saveTimer = null;
 function save(c = cur(), now = false) {
   if (!c) return;
-  c.updatedAt = Date.now(); clearTimeout(saveTimer);
+  c.updatedAt = Date.now(); markDirty(); clearTimeout(saveTimer);
   const doIt = () => DB.put('cases', clone(c)).catch(e => alert('Speichern fehlgeschlagen: ' + e));
   if (now) return doIt();
   saveTimer = setTimeout(doIt, 250);
 }
+
+/* ------------------------------------------------------------ Datensicherung
+   Eine ZIP-Datei mit allen Einsätzen, Fotos, Checklisten und Einstellungen. Geht nur über das Teilen-Menü raus,
+   die App lädt nichts hoch. bk = { at: letzte Sicherung, cases, photos, dirtySince: erste Änderung danach } */
+const BK_FORMAT = 'servicenotes-sicherung', BK_VERSION = 1, BK_REMIND_MS = 24 * 3600e3;
+let bk = (() => { try { return JSON.parse(localStorage.getItem('sn-backup') || '{}') || {}; } catch { return {}; } })();
+const saveBk = () => localStorage.setItem('sn-backup', JSON.stringify(bk));
+function markDirty() { if (!bk.dirtySince) { bk.dirtySince = Date.now(); saveBk(); } }
+const bkDue = () => !!bk.dirtySince && Date.now() - bk.dirtySince > BK_REMIND_MS;
+const fmtMB = n => n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1).replace('.', ',')} MB`;
+const nOf = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+function photoRefs(o, out = new Set()) {
+  if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) { if (k === 'photos' && Array.isArray(v)) v.forEach(id => out.add(id)); else photoRefs(v, out); }
+  return out;
+}
+function bkBanner() {
+  if (!bkDue()) return '';
+  return `<div class="card stack" style="outline:2px solid var(--warn)"><div class="row" style="color:var(--warnfg)">${ICON.warn}<b class="grow">Datensicherung fällig</b></div>
+    <div class="small">${bk.at ? `Letzte Sicherung: ${fmtDT(bk.at)}. Seitdem gibt es Änderungen, die nur auf diesem iPad liegen.` : 'Deine Einsätze wurden noch nie gesichert. Sie liegen nur auf diesem iPad.'}</div>
+    <button class="btn warn" data-act="backup">Jetzt sichern</button></div>`;
+}
+function bkCard() {
+  const st = bk.dirtySince ? '<span class="badge b-rep">Änderungen nicht gesichert</span>' : bk.at ? '<span class="badge b-ok">✓ alles gesichert</span>' : '';
+  return `<div class="card stack"><div class="row"><div class="lbl grow" style="margin:0">Datensicherung</div>${st}</div>
+    <div class="small">${bk.at ? `Letzte Sicherung: <b>${fmtDT(bk.at)}</b> · ${nOf(bk.cases, 'Einsatz', 'Einsätze')}, ${nOf(bk.photos, 'Foto', 'Fotos')}` : 'Noch keine Sicherung gemacht.'}</div>
+    <button class="btn sec" data-act="backup" ${cases.length ? '' : 'disabled'}>Alles sichern (eine Datei)</button>
+    <label class="btn ghost">Sicherung einspielen (.zip)<input type="file" accept=".zip,application/zip" data-restore hidden></label>
+    <div class="small muted">Enthält Kundendaten und Fotos, also nur privat ablegen. Eine Kopie auf einem zweiten Gerät hilft auch, wenn das iPad weg ist.</div></div>`;
+}
+async function buildBackup() {
+  const at = Date.now(), list = clone(cases), ids = new Set(list.map(c => c.id));
+  const photos = (await DB.all('photos')).filter(p => ids.has(p.caseId)); const have = new Set(photos.map(p => p.id));
+  const missing = [...photoRefs(list)].filter(id => !have.has(id)).length;
+  let intervals = {}; try { intervals = JSON.parse(localStorage.getItem('sn-intervals') || '{}'); } catch { }
+  const zip = new JSZip();
+  zip.file('sicherung.json', JSON.stringify({ format: BK_FORMAT, version: BK_VERSION, app: APP_VERSION, at, cases: list,
+    photos: photos.map(({ id, ts, label, caseId }) => ({ id, ts, label, caseId })), settings, intervals, checklist: CHECKLIST.demo ? null : CHECKLIST }), { compression: 'DEFLATE' });
+  for (const p of photos) zip.file(`fotos/${p.id}.jpg`, await p.blob.arrayBuffer());   // JPEG ist schon komprimiert
+  const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/zip' });
+  return { blob, at, cases: list.length, photos: photos.length, missing };
+}
+async function readBackup(file) {
+  let zip; try { zip = await JSZip.loadAsync(file, { checkCRC32: true }); } catch { throw new Error('Die Datei ist beschädigt oder keine ZIP-Datei.'); }
+  const f = zip.file('sicherung.json'); if (!f) throw new Error('Das ist keine ServiceNotes-Sicherung.');
+  const j = JSON.parse(await f.async('string'));
+  if (j.format !== BK_FORMAT || !Array.isArray(j.cases) || !Array.isArray(j.photos)) throw new Error('Das ist keine ServiceNotes-Sicherung.');
+  if (j.version > BK_VERSION) throw new Error('Die Sicherung stammt aus einer neueren App-Version. Bitte erst die App aktualisieren.');
+  const okId = x => typeof x === 'string' && /^[\w-]+$/.test(x);
+  if (!j.cases.every(c => okId(c.id) && (c.v !== 2 || (ARTEN[c.art] && Array.isArray(c.devices) && c.devices.every(d => okId(d.id))))) || !j.photos.every(p => okId(p.id)) || ![...photoRefs(j.cases)].every(okId)) throw new Error('Die Sicherung enthält ungültige Daten.');
+  return { zip, j };
+}
+// Was passiert beim Einspielen? Es gewinnt immer der neuere Stand, gelöscht wird nie etwas.
+function planRestore(j) {
+  const plan = { neu: [], ersetzt: [], gleich: [], behalten: [] };
+  j.cases.forEach(b => { const l = cases.find(c => c.id === b.id); const tb = b.updatedAt || 0, tl = l?.updatedAt || 0;
+    (!l ? plan.neu : tb > tl ? plan.ersetzt : tb === tl ? plan.gleich : plan.behalten).push(b); });
+  const keep = new Set(plan.behalten.map(c => c.id));
+  plan.photos = j.photos.filter(p => !photoMeta.has(p.id) && !keep.has(p.caseId));
+  return plan;
+}
+async function applyRestore({ zip, j }, plan) {
+  const photos = []; let missing = 0;
+  for (const m of plan.photos) { const f = zip.file(`fotos/${m.id}.jpg`); if (!f) { missing++; continue; }
+    photos.push({ id: m.id, ts: m.ts, label: m.label, caseId: m.caseId, blob: new Blob([await f.async('arraybuffer')], { type: 'image/jpeg' }) }); }
+  const wasEmpty = !cases.length, put = [...plan.neu, ...plan.ersetzt];
+  await DB.putAll(put, photos);
+  photos.forEach(p => { photoURL.set(p.id, URL.createObjectURL(p.blob)); photoMeta.set(p.id, { ts: p.ts, label: p.label }); });
+  cases = [...cases.filter(c => !put.some(n => n.id === c.id)), ...put];
+  // Einstellungen nur ergänzen, nichts auf diesem Gerät überschreiben
+  ['name', 'firma'].forEach(k => { if (!settings[k] && j.settings?.[k]) settings[k] = String(j.settings[k]); }); localStorage.setItem('sn-settings', JSON.stringify(settings));
+  let iv = {}; try { iv = JSON.parse(localStorage.getItem('sn-intervals') || '{}'); } catch { }
+  localStorage.setItem('sn-intervals', JSON.stringify({ ...(j.intervals || {}), ...iv }));
+  if (CHECKLIST.demo && j.checklist?.format === 'servicenotes-checklisten' && j.checklist.fallback?.steps) { CHECKLIST = j.checklist; localStorage.setItem('sn-checklist', JSON.stringify(CHECKLIST)); }
+  if (wasEmpty) { bk = { at: j.at, cases: j.cases.length, photos: j.photos.length }; saveBk(); } else if (put.length) markDirty();
+  return missing;
+}
+function busy(text) { const m = $('#modal'); m.onclick = null; m.innerHTML = `<div class="sheet"><h2>${esc(text)}</h2><div class="small muted">Bitte kurz warten und die App offen lassen.</div></div>`; m.hidden = false; return () => { m.hidden = true; }; }
 
 /* ------------------------------------------------------------ Gerätetyp / Familie */
 const SN_RE = /(SN-\d{3,5}-\d{3,5}|\d{2,6}\/\d{2,6}-\d{3,5})\s*$/i;
@@ -268,8 +353,10 @@ V.home = () => {
   return topbar('ServiceNotes') + `<main class="wrap">
     <div><h1>Einsätze</h1><div class="muted small">Alles bleibt auf diesem Gerät. Version ${APP_VERSION}</div></div>
     ${cl.demo ? `<div class="lockinfo" style="background:var(--warnbg);color:var(--warnfg)">${ICON.warn}<span>Es ist nur die <b>Demo-Checkliste</b> aktiv. Importiere unten deine Checklisten-Datei.</span></div>` : ''}
+    ${bkBanner()}
     <button class="btn pri big" data-act="go" data-view="newcase">+ Neuer Einsatz</button>
     ${list || '<div class="card muted">Noch keine Einsätze.</div>'}
+    ${bkCard()}
     <div class="card stack"><div class="lbl">Checklisten</div>
       <div class="small"><b>${esc(cl.name)}</b>${cl.demo ? '' : ` · Stand ${esc(cl.version)} · ${(cl.families || []).length} Gerätefamilien`}</div>
       ${cl.importedAt ? `<div class="small muted">Importiert am ${fmtDT(cl.importedAt)}. Liegt nur auf diesem Gerät.</div>` : ''}
@@ -337,6 +424,7 @@ V.case = () => {
   }).join('');
   const nextHint = !n ? 'Noch keine Geräte' : done < n ? `Noch ${n - done} Gerät${n - done === 1 ? '' : 'e'} offen` : 'Noch: Kundenzustand nachher';
   return topbar(c.kunde || 'Einsatz', 'home') + `<main class="wrap">
+    ${bkBanner()}
     <div class="card stack"><div class="row"><div class="grow"><h2>${esc(c.kunde || 'Kunde noch offen')}</h2><div class="small muted">${[c.land, c.adresse, c.ap].filter(Boolean).map(esc).join(' · ')}</div></div><span class="badge b-open">${esc(c.parent || 'ohne Parent-Case')}</span></div>
       <div class="small muted">${ARTEN[c.art].name}</div></div>
     <div class="card"><div class="lbl">Zeiten · automatisch erfasst</div><div class="times">
@@ -506,6 +594,7 @@ V.done = () => {
     <div class="card stack" style="outline:2px solid var(--ok)"><div class="row"><span class="dot ok">${ICON.check}</span><h2 class="grow">Abgeschlossen &amp; gesperrt</h2></div>
       <div class="small muted">Abgeschlossen am ${fmtDT(c.closed.at)} · ${k.ok} OK, ${k.note} mit Hinweis, ${k.fail} nicht bestanden</div></div>
     <button class="btn pri big" data-act="pdf">PDF-Bericht teilen / speichern</button>
+    ${bk.dirtySince ? `<div class="card stack" style="outline:2px solid var(--warn)"><h2>Einsatz sichern</h2><div class="small muted">Dieser Stand liegt bisher nur auf dem iPad. Am besten jetzt gleich sichern.</div><button class="btn sec" data-act="backup">Alles sichern (eine Datei)</button></div>` : ''}
     <div class="card stack"><h2>CE-Übertragung</h2>
       ${Object.entries(byFlow).map(([f, list]) => `<div class="row"><b class="grow" style="font-family:ui-monospace,Menlo,monospace">${esc(f)}</b><span class="badge ${f.includes('failed') || f.includes('defective') ? 'b-def' : 'b-ok'}">${list.length} Gerät${list.length === 1 ? '' : 'e'}</span></div>`).join('')}
       <div class="small muted">Die Geräte ohne Texte jagst du einfach über den passenden Flow. Für die Geräte unten trägst du die drei Felder ein.</div>
@@ -666,6 +755,19 @@ const ACT = {
       <div class="grid2"><button class="btn sec" data-m="cancel">Zurück</button><button class="btn ok" data-m="ok">Abschließen</button></div>`);
     if (!r) return; c.closed = { at: Date.now() }; await save(c, true); go('done');
   },
+  async backup() {
+    const end = busy('Sicherung wird erstellt …'); let b;
+    try { b = await buildBackup(); } catch (e) { console.error(e); end(); alert('Sicherung fehlgeschlagen: ' + e.message); return; }
+    // Zweiter Tipp nötig: Safari öffnet das Teilen-Menü nur direkt nach einer Berührung
+    const r = await modal(`<h2>Sicherung ist bereit</h2><div>${nOf(b.cases, 'Einsatz', 'Einsätze')}, ${nOf(b.photos, 'Foto', 'Fotos')} · ${fmtMB(b.blob.size)}</div>
+      ${b.missing ? `<div class="lockinfo" style="background:var(--warnbg);color:var(--warnfg)">${ICON.warn}<span>${nOf(b.missing, 'Foto fehlt', 'Fotos fehlen')} schon im Speicher des Geräts und ${b.missing === 1 ? 'ist' : 'sind'} nicht in der Sicherung.</span></div>` : ''}
+      <div class="small muted">Gleich im Teilen-Menü: „In Dateien sichern“ oder per AirDrop auf den Mac. Erst danach gilt die Sicherung als gemacht.</div>
+      <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok">Datei speichern</button></div>`);
+    const d = new Date(b.at), name = `ServiceNotes-Sicherung_${fmtD(b.at).split('.').reverse().join('-')}_${pad(d.getHours())}${pad(d.getMinutes())}.zip`;
+    if (!r || !(await shareFile(b.blob, name, 'application/zip'))) { toast('Nicht gesichert'); return; }
+    bk = { at: b.at, cases: b.cases, photos: b.photos, dirtySince: cases.some(c => (c.updatedAt || 0) > b.at) ? Date.now() : null }; saveBk();
+    render(); toast('Sicherung gemacht');
+  },
   async pdf() { try { const blob = await buildPdf(cur()); await shareFile(blob, pdfName(cur()), 'application/pdf'); } catch (e) { console.error(e); alert('PDF-Fehler: ' + e.message); } },
   async csv() { const c = cur(); await shareFile(new Blob([buildCsv(c)], { type: 'text/csv' }), `CE_${(c.parent || 'Einsatz').replace(/[^\w-]/g, '_')}.csv`, 'text/csv'); },
   async copy(ds, b) {
@@ -737,6 +839,23 @@ document.addEventListener('change', async e => {
       save(); render(); toast(`${added} Geräte importiert`);
     } catch (err) { alert('Import fehlgeschlagen: ' + err.message); }
   }
+  if (el.dataset.restore !== undefined && el.files?.[0]) {
+    let end = busy('Sicherung wird geprüft …');
+    try {
+      const b = await readBackup(el.files[0]), p = planRestore(b.j); end();
+      const li = (n, t) => n ? `<li>${t}</li>` : '';
+      const r = await modal(`<h2>Sicherung vom ${fmtDT(b.j.at)}</h2><ul style="margin:0;padding-left:20px">
+        ${li(p.neu.length, `${nOf(p.neu.length, 'Einsatz wird', 'Einsätze werden')} hinzugefügt`)}
+        ${li(p.ersetzt.length, `${nOf(p.ersetzt.length, 'Einsatz wird', 'Einsätze werden')} durch den neueren Stand ersetzt: ${p.ersetzt.map(c => esc(c.kunde || c.parent || 'ohne Namen')).join(', ')}`)}
+        ${li(p.gleich.length, `${nOf(p.gleich.length, 'Einsatz ist', 'Einsätze sind')} schon auf demselben Stand`)}
+        ${li(p.behalten.length, `${nOf(p.behalten.length, 'Einsatz bleibt', 'Einsätze bleiben')} wie auf dem Gerät (dort neuer)`)}
+        ${li(p.photos.length, `${nOf(p.photos.length, 'Foto wird', 'Fotos werden')} übernommen`)}</ul>
+        <div class="small muted">Es wird nichts gelöscht.</div>
+        <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok">Einspielen</button></div>`);
+      if (r) { end = busy('Sicherung wird eingespielt …'); const miss = await applyRestore(b, p); end(); toast(miss ? `Eingespielt, aber ${nOf(miss, 'Foto fehlte', 'Fotos fehlten')} in der Datei` : 'Sicherung eingespielt'); }
+    } catch (err) { end(); alert('Sicherung nicht eingespielt: ' + err.message); }
+    render();
+  }
   if (el.dataset.checklist !== undefined && el.files?.[0]) {
     try {
       const j = JSON.parse(await el.files[0].text());
@@ -789,9 +908,10 @@ async function importCE(file) {
 /* ------------------------------------------------------------ Teilen */
 async function shareFile(blob, name, type) {
   const file = new File([blob], name, { type });
-  if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: name }); return true; } catch (e) { if (e.name === 'AbortError') return false; } }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+  return true;
 }
 const pdfName = c => `ServiceNotes_${(c.parent || c.kunde || 'Einsatz').replace(/[^\wäöüÄÖÜß-]/g, '_')}_${fmtD(c.createdAt).split('.').reverse().join('-')}.pdf`;
 function buildCsv(c) {
@@ -1049,7 +1169,7 @@ async function renderPdf(c, pageRef) {
 
 /* ------------------------------------------------------------ Start */
 (async function init() {
-  try { await DB.open(); cases = await DB.all('cases'); await loadPhotos(); if (navigator.storage?.persist) navigator.storage.persist(); }
+  try { await DB.open(); cases = await DB.all('cases'); await loadPhotos(); if (!bk.at && !bk.dirtySince && cases.length) { bk.dirtySince = Math.min(...cases.map(c => c.createdAt || Date.now())); saveBk(); } if (navigator.storage?.persist) navigator.storage.persist(); }
   catch (e) { $('#app').innerHTML = `<div class="boot">Speicher nicht verfügbar: ${esc(e.message)}<br>Bitte nicht im privaten Modus öffnen.</div>`; return; }
   render();
   window.addEventListener('online', render); window.addEventListener('offline', render);
