@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.6.1';
+const APP_VERSION = '0.6.2';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -130,6 +130,8 @@ const curDev = () => cur()?.devices.find(d => d.id === ui.devId);
 let saveTimer = null;
 function save(c = cur(), now = false, feld = 'updatedAt') {
   if (!c) return;
+  // Beginn merkt sich die App selbst: sobald am ersten Gerät etwas eingetragen ist
+  if (c.v === 2 && !c.closed?.at && !startOf(c) && c.devices.some(d => devStarted(c, d) || d.photos?.length)) c.startedAt = Date.now();
   c[feld] = Date.now(); markDirty(); clearTimeout(saveTimer);
   const doIt = () => DB.put('cases', clone(c)).catch(e => alert('Speichern fehlgeschlagen: ' + e));
   if (now) return doIt();
@@ -442,7 +444,7 @@ function caseCard(c) {
   const ph = phase(c), n = c.devices.length, done = c.devices.filter(d => devDone(c, d)).length;
   const st = ph === 'done' ? `<span class="small muted">${fmtD(c.closed.at)}</span>` : ph === 'run' ? '<span class="badge b-run">In Arbeit</span>' : '<span class="badge b-open">Geplant</span>';
   const info = [ortOf(c), ARTEN[c.art].name, ph === 'run' && n ? `${done}/${n} Geräte` : n ? nOf(n, 'Gerät', 'Geräte') : '', ph === 'plan' && c.von ? terminTxt(c) : ''].filter(Boolean).map(esc).join(' · ');
-  return `<div class="card case" data-act="open" ${ph === 'done' ? '' : 'data-hold="delCase"'} data-id="${c.id}"><div class="main"><b>${esc(c.kunde || 'Kunde noch offen')}</b><div class="small muted">${info}</div><div class="small muted">${esc(c.parent || 'ohne Parent-Case')}</div></div>${st}</div>`;
+  return `<div class="card case" data-act="open" ${ph === 'done' ? '' : 'data-hold="delCase"'} data-id="${c.id}"><div class="main"><b>${esc(c.kunde || c.parent || 'Kunde noch offen')}</b><div class="small muted">${info}</div><div class="small muted">${esc(!c.kunde && c.parent ? 'Firma noch offen' : c.parent || 'ohne Parent-Case')}</div></div>${st}</div>`;
 }
 const secHead = (t, cls = '') => `<h2 class="sechead ${cls}">${t}</h2>`;
 
@@ -476,7 +478,7 @@ V.zeiten = () => {
   const rang = { run: 0, plan: 1, done: 2 };
   const list = cases.filter(c => c.v === 2 && (phase(c) !== 'done' || hasReise(c))).sort((a, b) => rang[phase(a)] - rang[phase(b)] || (phase(a) === 'plan' ? (terminKey(a) < terminKey(b) ? -1 : 1) : stand(b) - stand(a)));
   return shell(`<div><h1>Zeiten</h1><div class="small muted">Nur für deinen Reisebericht. Steht nie im Kundenbericht.</div></div>
-    ${pg('zeiten', list.map(c => { const t = reiseTage(c); return `<div class="card case" data-act="openZeiten" data-id="${c.id}"><div class="main"><b>${esc(c.kunde || 'Kunde noch offen')}</b><div class="small muted">${t.length ? `${dm(t[0])}${t.length > 1 ? '–' + dm(t[t.length - 1]) : ''} · ${nOf(t.length, 'Tag', 'Tage')}` : 'Noch keine Zeiten'} · ${esc(c.parent || 'ohne Parent-Case')}</div></div>${phase(c) === 'run' ? '<span class="badge b-run">In Arbeit</span>' : phase(c) === 'plan' ? `<span class="badge b-open">${c.woche ? kwName(c.woche) : 'Geplant'}</span>` : '<span class="badge b-ok">Erledigt</span>'}</div>`; }).join('') || '<div class="card muted">Zeiten gehören immer zu einem Einsatz. Leg zuerst einen an.</div>', 'cols')}`);
+    ${pg('zeiten', list.map(c => { const t = reiseTage(c); return `<div class="card case" data-act="openZeiten" data-id="${c.id}"><div class="main"><b>${esc(c.kunde || c.parent || 'Kunde noch offen')}</b><div class="small muted">${t.length ? `${dm(t[0])}${t.length > 1 ? '–' + dm(t[t.length - 1]) : ''} · ${nOf(t.length, 'Tag', 'Tage')}` : 'Noch keine Zeiten'} · ${esc(c.parent || 'ohne Parent-Case')}</div></div>${phase(c) === 'run' ? '<span class="badge b-run">In Arbeit</span>' : phase(c) === 'plan' ? `<span class="badge b-open">${c.woche ? kwName(c.woche) : 'Geplant'}</span>` : '<span class="badge b-ok">Erledigt</span>'}</div>`; }).join('') || '<div class="card muted">Zeiten gehören immer zu einem Einsatz. Leg zuerst einen an.</div>', 'cols')}`);
 };
 V.reise = () => {
   const c = cur(), heute = today(), tage = reiseTage(c), zeigen = [...new Set([heute, ...tage])].sort().reverse();
@@ -493,7 +495,7 @@ V.reise = () => {
       ${ueber ? '' : vorschlag ? `<div class="field">${r.p.length ? 'Als Nächstes' : 'Womit geht der Tag los?'}<div class="chips">${next.map((a, i) => chip(a, EV[a][0], i === 0 && (r.offen || !r.p.length))).join('')}${chip('', 'Anderes …')}${r.offen ? `<button class="chip" data-act="ueber" data-d="${d}">Über Mitternacht</button>` : ''}</div></div>` : `<div class="chips">${chip('', '+ Eintrag')}</div>`}</div>`;
   };
   const imEinsatz = ui.tab !== 'zeiten';
-  return topbar(imEinsatz ? c.kunde || 'Einsatz' : 'Zeiten · ' + (c.kunde || 'Einsatz'), 'home') + `<main class="wrap">
+  return topbar(imEinsatz ? c.kunde || c.parent || 'Einsatz' : 'Zeiten · ' + (c.kunde || c.parent || 'Einsatz'), 'home') + `<main class="wrap">
     ${imEinsatz ? caseTabs(c, 'reise') : ''}
     <div class="row"><div class="small muted grow">Nur für deinen Reisebericht, nie im Kundenbericht. Auch nach dem Abschluss änderbar.</div><button class="btn sec" data-act="tagAdd">+ Anderer Tag</button></div>
     ${pg('reise', karte(heute) + zeigen.filter(d => d !== heute).map(karte).join(''), 'cols oben')}</main>${imEinsatz ? caseBar(c) : ''}`;
@@ -546,11 +548,11 @@ function caseForm(c) {
   const t = (id, label, val, ph = '', attr = '') => `<label class="field">${label}<input class="inp" id="nc-${id}" value="${esc(val)}" placeholder="${ph}" autocomplete="off" ${attr}></label>`;
   const adr = c.adr || { str: c.adresse, plz: '', ort: '' };
   return `<div class="form"><div class="card stack">
-    <div class="field">Einsatzart<div class="chips" id="nc-art">${Object.entries(ARTEN).map(([k, a]) => `<button class="chip ${k === (c.art || 'wk') ? 'on' : ''}" data-act="pickArt" data-k="${k}">${a.name}</button>`).join('')}</div></div>
-    <div class="grid2"><div class="field">Geplant für<button class="inp pick" id="nc-termin" data-act="pickTermin" data-von="${esc(c.von)}" data-bis="${esc(c.bis)}" data-woche="${esc(c.woche)}">${terminFeld(c)}</button></div>
-      ${t('parent', 'Parent-Case-Nr.', c.parent, 'z. B. CAS43000-2026')}</div></div>
+    <div class="grid2">${t('parent', 'Parent-Case-Nr. (Pflicht)', c.parent, 'z. B. CAS43000-2026')}
+      <div class="field">Geplant für<button class="inp pick" id="nc-termin" data-act="pickTermin" data-von="${esc(c.von)}" data-bis="${esc(c.bis)}" data-woche="${esc(c.woche)}">${terminFeld(c)}</button></div></div>
+    <div class="field">Einsatzart<div class="chips" id="nc-art">${Object.entries(ARTEN).map(([k, a]) => `<button class="chip ${k === (c.art || 'wk') ? 'on' : ''}" data-act="pickArt" data-k="${k}">${a.name}</button>`).join('')}</div></div></div>
   <div class="card stack"><div class="lbl">Kunde</div>
-    ${t('kunde', 'Firma', c.kunde, 'Wird beim Excel-Import automatisch übernommen', 'list="nc-kunden" data-kunde')}<datalist id="nc-kunden">${kundenListe().map(k => `<option value="${esc(k.kunde)}">`).join('')}</datalist>
+    ${t('kunde', 'Firma', c.kunde, '', 'list="nc-kunden" data-kunde')}<datalist id="nc-kunden">${kundenListe().map(k => `<option value="${esc(k.kunde)}">`).join('')}</datalist>
     ${t('str', 'Straße und Hausnummer', adr.str)}
     <div class="grid-ort">${t('plz', 'Postleitzahl', adr.plz)}${t('ort', 'Stadt', adr.ort)}${t('land', 'Land', c.land)}</div></div>
   ${KONTAKTE.map(([k, l]) => { const x = kontaktOf(c, k); return `<div class="card stack"><div class="lbl">${l}</div><div class="grid2">${t(k + '-name', 'Name', x.name)}${t(k + '-tel', 'Telefon', x.tel, '', 'type="tel"')}</div></div>`; }).join('')}</div>`;
@@ -560,8 +562,14 @@ function readForm() {
   return { art: document.querySelector('#nc-art .chip.on').dataset.k, von: t.von, bis: t.bis, woche: t.woche, parent: v('parent'), kunde: v('kunde'), land: v('land'),
     adr: { str: v('str'), plz: v('plz'), ort: v('ort') }, ...Object.fromEntries(KONTAKTE.map(([k]) => [k, { name: v(k + '-name'), tel: v(k + '-tel') }])) };
 }
+// Ohne Parent-Case kein Einsatz. Ältere Einsätze ohne Nummer bleiben bearbeitbar.
+function parentFehlt(f) {
+  if (f.parent) return false;
+  const i = $('#nc-parent'); i.classList.add('fehlt'); i.focus(); i.scrollIntoView({ block: 'center' }); i.addEventListener('input', () => i.classList.remove('fehlt'), { once: true });
+  toast('Bitte zuerst die Parent-Case-Nummer eintragen'); return true;
+}
 V.newcase = () => topbar('Neuer Einsatz', 'home') + `<main class="wrap">${caseForm(ui.prefill || {})}</main>
-  <div class="bar"><span class="hint muted">Alles lässt sich später noch ändern.</span><button class="btn pri" data-act="createCase">Einsatz anlegen</button></div>`;
+  <div class="bar"><span class="hint muted">Danach lädst du die Geräteliste. Alles lässt sich später ändern.</span><button class="btn pri" data-act="createCase">Einsatz anlegen</button></div>`;
 V.edit = () => topbar('Einsatz bearbeiten', 'case') + `<main class="wrap">${caseForm(cur())}</main>
   <div class="bar"><span class="grow"></span><button class="btn pri" data-act="saveCase">Änderungen speichern</button></div>`;
 
@@ -599,8 +607,7 @@ CT.dev = c => {
     }).join('');
   }).join('');
   // Was gerade dran ist, steht vor (hochkant) bzw. neben (quer) der Geräteliste
-  const jetzt = locked ? '' : !startOf(c) ? `<div class="card stack"><h2>Los geht's</h2><div class="small muted">Ein Tipp, und du kannst mit dem ersten Gerät anfangen. Die Geräteliste kannst du jetzt schon laden.</div><button class="btn pri" data-act="startCase">Beim Kunden angekommen</button></div>`
-    : alleFertig(c) && !nachherOk(c) ? zustandCard(c, 'nachher') : '';
+  const jetzt = !locked && alleFertig(c) && !nachherOk(c) ? zustandCard(c, 'nachher') : '';
   return `<div class="${jetzt ? 'neben' : 'voll'}">${jetzt}<div class="card stack ${n ? 'fill' : ''}">${n === 0 ? `<h2>Noch keine Geräte</h2><div class="muted small">${mitFam(c) ? 'Lade die Geräteliste aus CE (Excel, unbearbeitet) oder füg Geräte einzeln hinzu.' : 'Füg das Gerät mit „+ Gerät“ hinzu.'}</div>
       ${locked ? '' : `<div class="grid2"><button class="btn sec" data-act="addDev">+ Gerät</button><label class="btn pri">CE-Liste laden (Excel)<input type="file" accept=".xlsx,.csv,text/csv" data-import hidden></label></div>`}` : `
       <div class="filter"><div class="row"><div class="search grow">${ICON.search}<input inputmode="numeric" placeholder="Seriennummer, z. B. 0091" data-bind="search" value="${esc(ui.search)}"></div>${locked ? '' : '<button class="btn sec" data-act="addDev">+ Gerät</button>'}</div>
@@ -609,7 +616,7 @@ CT.dev = c => {
       ${pg('dev', rows || '<div class="muted small">Keine Treffer.</div>', 'devs')}`}</div></div>`;
 };
 CT.fotos = c => `<div class="haelften">${zustandCard(c, 'vorher', 'ph-vorher')}${alleFertig(c) || zustandOk(c.zustand.nachher) ? zustandCard(c, 'nachher', 'ph-nachher') : `<div class="card stack"><h2>Kundenzustand nachher</h2><div class="lockinfo">${ICON.lock}<span>Kommt, sobald alle Geräte erledigt sind.</span></div></div>`}</div>`;
-CT.info = c => `<div class="two"><div class="card stack"><div class="row"><h2 class="grow">${esc(c.kunde || 'Kunde noch offen')}</h2>${c.closed?.at ? '' : '<button class="btn sec" data-act="go" data-view="edit">Bearbeiten</button>'}</div>
+CT.info = c => `<div class="two"><div class="card stack"><div class="row"><h2 class="grow">${esc(c.kunde || c.parent || 'Kunde noch offen')}</h2>${c.closed?.at ? '' : '<button class="btn sec" data-act="go" data-view="edit">Bearbeiten</button>'}</div>
     <dl class="daten">${[['Adresse', [...addrLines(c), c.land].filter(Boolean).join(', ')], ['Einsatzart', ARTEN[c.art].name], ['Parent-Case', c.parent], ['Geplant für', terminTxt(c)]].map(([l, v]) => `<div><dt>${l}</dt><dd>${esc(v || '–')}</dd></div>`).join('')}</dl></div>
   <div class="card stack"><h2>Ansprechpartner</h2>${kontaktHtml(c) || '<div class="small muted">Noch niemand eingetragen.</div>'}</div></div>`;
 
@@ -622,7 +629,7 @@ const caseBar = c => {
     : `<span class="hint ok">${ICON.check} ${sg === 2 ? 'Alle Geräte erledigt' : 'Übergabe erledigt'}</span>${sg === 3 ? '<button class="btn sec" data-act="goUe">Übergabe-Check</button>' : ''}<button class="btn pri" data-act="${sg === 2 ? 'goUe' : 'goSign'}">${sg === 2 ? 'Zum Übergabe-Check' : 'Zum Abschluss'}</button>`;
   return `<div class="bar">${bar}</div>`;
 };
-V.case = () => { const c = cur(); return topbar(c.kunde || 'Einsatz', 'home') + `<main class="wrap">${bkBanner()}${caseTabs(c, ui.ctab)}${CT[ui.ctab](c)}</main>${caseBar(c)}`; };
+V.case = () => { const c = cur(); return topbar(c.kunde || c.parent || 'Einsatz', 'home') + `<main class="wrap">${bkBanner()}${caseTabs(c, ui.ctab)}${CT[ui.ctab](c)}</main>${caseBar(c)}`; };
 
 function chipsField(label, list, field, val, ctxAct) {
   return `<div class="field">${label}<div class="chips">${list.map(r => `<button class="chip ${val === r ? 'on' : ''}" data-act="${ctxAct}" data-f="${field}" data-v="${esc(r)}">${esc(r)}</button>`).join('')}</div></div>`;
@@ -878,12 +885,12 @@ const ACT = {
   pickArt(ds) { document.querySelectorAll('#nc-art .chip').forEach(b => b.classList.toggle('on', b.dataset.k === ds.k)); },
   newCase(ds) { const k = ds.id && kundenListe().find(k => k.list[0].id === ds.id); ui.prefill = k ? { kunde: k.kunde, land: k.land, adr: k.adr, kontakt: k.kontakt, resp: k.resp } : null; go('newcase'); },
   async createCase() {
-    const f = readForm();
+    const f = readForm(); if (parentFehlt(f)) return;
     const c = { v: 2, id: uid(), createdAt: Date.now(), ...f, checklist: clone({ ...CHECKLIST, logo: undefined }), times: {}, zustand: { vorher: {}, nachher: {} }, devices: [], ue: {}, closed: null, korrekturen: [], nachtraege: [], intervals: loadIntervals(f.kunde, f.art) };
     cases.push(c); await save(c, true); ui.caseId = c.id; ui.search = ''; ui.filter = 'alle'; ui.ctab = 'dev'; go('case');
   },
   async saveCase() {
-    const c = cur(), f = readForm(), artNeu = f.art !== c.art;
+    const c = cur(), f = readForm(), artNeu = f.art !== c.art; if (c.parent && parentFehlt(f)) return;
     if (artNeu && c.devices.some(d => devStarted(c, d))) {
       const r = await modal(`<h2>Einsatzart ändern?</h2><div>Es gibt schon bearbeitete Geräte. „${ARTEN[f.art].name}“ hat andere Prüfschritte: Gleiche Schritte bleiben erledigt, neue kommen offen dazu, weggefallene stehen nicht mehr im Bericht. Wechselst du zurück, sind sie wieder da.</div>
         <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok">Ändern</button></div>`);
@@ -892,12 +899,8 @@ const ACT = {
     if ((f.kunde && !c.kunde) || (f.art === 'w') !== (c.art === 'w')) c.intervals = loadIntervals(f.kunde, f.art);
     if (artNeu) { delete c.ue.doneAt; c.devices.forEach(d => delete d.pass); }
     Object.assign(c, f); delete c.adresse; delete c.ap;
+    c.devices.forEach(d => { if (d.interval) saveIntervals(c, d); });
     await save(c, true); go('case'); toast('Gespeichert');
-  },
-  startCase() {
-    const c = cur(); c.startedAt = Date.now(); save(c, true);
-    if (!c.reise?.tage?.[today()]?.e.some(e => e.a === 'anKunde')) { evPush(c, today(), { a: 'anKunde', t: fmtT(Date.now()) }); saveReise(); toast('Gestartet. „Ankunft Kunde“ steht in deinen Zeiten.'); }
-    render();
   },
   openZeiten(ds) { ui.caseId = ds.id; go('reise'); },
   async evAdd(ds) {
@@ -971,7 +974,6 @@ const ACT = {
   openDev(ds) {
     const c = cur();
     if (ui.selecting) { ACT.sel(ds); return; }
-    if (!c.closed?.at && !startOf(c)) { toast('Erst oben „Beim Kunden angekommen“ antippen'); return; }
     ui.devId = ds.id; const d = curDev(); if (!d.linie && c.lastLinie && !c.closed?.at) { d.linie = c.lastLinie; save(); }
     ui.search = ''; ui.dtab = 'check'; ui.ce = 'desc'; go('device');
   },
@@ -1017,6 +1019,12 @@ const ACT = {
   ueReopen() { if (cur().closed?.at) return; delete cur().ue.doneAt; save(); render(); },
   async doClose() {
     const c = cur();
+    // Die Firma kommt nicht aus der Excel-Liste: ohne Namen wäre der Bericht nach dem Abschluss nicht mehr zu retten
+    if (!c.kunde) {
+      const r = await modal(`<h2>Firma fehlt noch</h2><div>Im Bericht stünde sonst kein Kunde. Nach dem Abschluss lässt sich das nicht mehr ändern.</div>
+        <div class="grid2"><button class="btn sec" data-m="cancel">Zurück</button><button class="btn pri" data-m="ok">Firma eintragen</button></div>`);
+      if (r) go('edit'); return;
+    }
     const r = await modal(`<h2>Einsatz abschließen?</h2><div>Danach kann der Bericht nicht mehr geändert werden. Korrekturen gehen nur noch als Nachtrag.</div>
       <div class="grid2"><button class="btn sec" data-m="cancel">Zurück</button><button class="btn ok" data-m="ok">Abschließen</button></div>`);
     if (!r) return; c.closed = { at: Date.now() }; await save(c, true); go('done');
@@ -1049,7 +1057,7 @@ const ACT = {
   },
   async delCase(ds) {
     const c = cases.find(x => x.id === ds.id); if (!c || c.closed?.at) return;
-    const r = await modal(`<h2>Einsatz löschen?</h2><div><b>${esc(c.kunde || 'Kunde noch offen')}</b> · ${[ARTEN[c.art].name, c.von && terminTxt(c), c.parent, c.devices.length && nOf(c.devices.length, 'Gerät', 'Geräte')].filter(Boolean).map(esc).join(' · ')}</div><div class="small muted">Wird mit allen Fotos endgültig von diesem iPad gelöscht.</div>
+    const r = await modal(`<h2>Einsatz löschen?</h2><div><b>${esc(c.kunde || c.parent || 'Kunde noch offen')}</b> · ${[ARTEN[c.art].name, c.von && terminTxt(c), c.parent, c.devices.length && nOf(c.devices.length, 'Gerät', 'Geräte')].filter(Boolean).map(esc).join(' · ')}</div><div class="small muted">Wird mit allen Fotos endgültig von diesem iPad gelöscht.</div>
       <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn bad" data-m="ok">Endgültig löschen</button></div>`);
     if (!r) return;
     for (const p of await DB.all('photos')) if (p.caseId === c.id) await DB.del('photos', p.id);
@@ -1125,7 +1133,6 @@ document.addEventListener('change', async e => {
     try {
       const res = await importCE(el.files[0]); const c = cur(); let added = 0;
       res.devices.forEach(r => { if (r.sn && !c.devices.some(d => d.sn === r.sn)) { c.devices.push(newDevice(c, r.sn, r.typ, r.child)); added++; } });
-      if (!c.kunde && res.kunde) { c.kunde = res.kunde; c.intervals = loadIntervals(c.kunde, c.art); } if (!c.land && res.land) c.land = res.land;
       save(); render(); toast(`${added} Geräte importiert`);
     } catch (err) { alert('Import fehlgeschlagen: ' + err.message); }
   }
@@ -1181,18 +1188,17 @@ async function importCE(file) {
   const H = t[0].map(h => h.toLowerCase().trim());
   const col = f => H.findIndex(f);
   const iDev = col(h => h === 'device' || h.startsWith('device')), iSn = col(h => h.includes('serial')),
-    iAcc = col(h => h === 'account'), iLand = col(h => h.includes('country')), iCase = col(h => h === 'case number' || h.includes('case number'));
+    iCase = col(h => h === 'case number' || h.includes('case number'));
   if (iDev < 0 && iSn < 0) throw new Error('Spalten „Device“ / „Serial No.“ nicht gefunden. Ist das ein CE-Export?');
-  const devices = []; let kunde = '', land = '';
+  const devices = [];
   t.slice(1).forEach(r => {
     let devTxt = (r[iDev] || '').replace(/^messkopf\s+/i, '').replace(/\s+/g, ' ').trim(); let sn = (iSn >= 0 ? r[iSn] : '') || '';
     if (!sn) { const m = devTxt.match(SN_RE); if (m) sn = m[1]; }
     if (!sn) return;
     let typ = devTxt; if (typ.toUpperCase().endsWith(sn.toUpperCase())) typ = typ.slice(0, typ.length - sn.length).trim();
     devices.push({ sn: sn.trim(), typ, child: iCase >= 0 ? r[iCase] || '' : '' });
-    if (!kunde && iAcc >= 0 && r[iAcc]) kunde = r[iAcc]; if (!land && iLand >= 0 && r[iLand]) land = r[iLand];
   });
-  return { devices, kunde, land };
+  return { devices };
 }
 
 /* ------------------------------------------------------------ Teilen */

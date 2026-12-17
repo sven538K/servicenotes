@@ -113,6 +113,7 @@ textarea.inp{height:auto;min-height:84px;padding:11px 14px;resize:none}
 .inp.pick span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis} .inp.pick svg{width:22px;height:22px;flex-shrink:0}
 .inp::placeholder,.search input::placeholder{color:#8A8A8A}
 .inp:focus{outline:3px solid var(--accent);outline-offset:-1px;border-color:var(--dark)}
+.inp.fehlt,.inp.fehlt:focus{border-color:var(--bad);outline:2px solid var(--bad);outline-offset:-1px}
 .search{display:flex;align-items:center;gap:10px;height:var(--h);border:2px solid var(--dark);border-radius:var(--rs);padding:0 12px;background:#fff}
 .search svg{flex-shrink:0}
 .search input{border:0;outline:none;height:100%;min-width:0;flex:1;background:none}
