@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.3.2';
+const APP_VERSION = '0.3.4';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -119,6 +119,10 @@ function stepsFor(c, d) {
 /* ------------------------------------------------------------ Fachlogik */
 const photoNeed = (step, a) => (step.photo || 0) + (a.st === 'nok' && step.type !== 'check' && !(step.photo > 0) ? 1 : 0);
 function stepMissing(step, a) {
+  if (step.type === 'parts') {
+    if (!a.st) return ['Teile eintragen oder „Keine Teile“ wählen'];
+    return a.st === 'ok' && !(a.parts || []).length ? ['Mindestens ein Teil eintragen'] : [];
+  }
   if (!a.st) return [step.type === 'check' ? 'Erledigt? Ja oder Nein' : 'OK oder nicht OK wählen'];
   const m = [];
   if (a.st === 'nok') {
@@ -132,6 +136,8 @@ function stepMissing(step, a) {
   }
   return m;
 }
+const partsOf = (c, d) => stepsFor(c, d).filter(s => s.type === 'parts').flatMap(s => d.ans[s.id]?.st === 'ok' ? (d.ans[s.id].parts || []) : []);
+const partsTxt = list => list.map(p => `${p.name}${p.qty > 1 ? ' ×' + p.qty : ''}`).join(', ');
 const stepsDone = (c, d) => stepsFor(c, d).every(s => d.ans[s.id]?.doneAt);
 const anyNok = (c, d) => stepsFor(c, d).some(s => d.ans[s.id]?.st === 'nok');
 const critNok = (c, d) => stepsFor(c, d).some(s => s.critical && d.ans[s.id]?.st === 'nok');
@@ -370,10 +376,22 @@ V.case = () => {
 function chipsField(label, list, field, val, ctxAct) {
   return `<div class="field">${label}<div class="chips">${list.map(r => `<button class="chip ${val === r ? 'on' : ''}" data-act="${ctxAct}" data-f="${field}" data-v="${esc(r)}">${esc(r)}</button>`).join('')}</div></div>`;
 }
+function partsBody(step, a) {
+  const list = a.parts || [];
+  return `<div class="field">Schnellauswahl (tippen = +1)<div class="chips">${(step.presets || []).map(p => `<button class="chip" data-act="partAdd" data-v="${esc(p)}">+ ${esc(p)}</button>`).join('')}</div></div>
+    <div class="row"><input class="inp grow" id="part-free" placeholder="Anderes Teil (z. B. mit Artikelnummer)"><button class="btn sec" data-act="partFree">Hinzufügen</button></div>
+    ${list.length ? `<div class="stack">${list.map((p, i) => `<div class="row" style="border:1px solid var(--line);border-radius:10px;padding:6px 10px"><b class="grow">${esc(p.name)}</b>
+      <button class="btn ghost" style="min-height:40px" data-act="partQty" data-i="${i}" data-d="-1">−</button><b style="min-width:28px;text-align:center">${p.qty}</b><button class="btn ghost" style="min-height:40px" data-act="partQty" data-i="${i}" data-d="1">+</button>
+      <button class="btn ghost" style="min-height:40px" data-act="partDel" data-i="${i}">✕</button></div>`).join('')}</div>` : ''}
+    <div class="yn"><button class="btn ${a.st === 'ok' ? 'ok' : 'sec'}" data-act="ans" data-f="st" data-v="ok">Teile verbaut</button><button class="btn ${a.st === 'none' ? 'ok' : 'sec'}" data-act="ans" data-f="st" data-v="none">Keine Teile</button></div>`;
+}
 function stepBody(c, d, step, idx, a) {
   const isCheck = step.type === 'check';
   let h = `<div class="row"><span class="dot now">${idx + 1}</span><h2 class="grow">${esc(step.q)}</h2>${step.critical ? '<span class="badge b-run">entscheidet Bestanden</span>' : ''}</div>`;
   if (step.hint) h += `<div class="small muted" style="background:#F4F6F8;border-radius:10px;padding:8px 12px"><b>Hinweis (intern, nicht im Bericht):</b> ${esc(step.hint)}</div>`;
+  if (step.type === 'parts') { h += partsBody(step, a); const miss = stepMissing(step, a);
+    return h + `<div class="row" style="border-top:1px solid var(--line);padding-top:12px"><div class="missing grow ${miss.length ? '' : 'okk'}">${miss.length ? miss.map(x => `<span>${ICON.warn} ${esc(x)}</span>`).join('') : `<span>${ICON.check} Vollständig</span>`}</div>
+    <button class="btn ${miss.length ? '' : 'ok'}" ${miss.length ? 'disabled' : ''} data-act="doneStep">${miss.length ? ICON.lock : ICON.check} Schritt abschließen</button></div>`; }
   if (step.photo) h += `<div class="field">Pflichtfoto${photoGrid(a.photos, a.noPhoto?.on ? 0 : step.photo, 'ans', false)}</div>${(a.photos || []).length < step.photo || a.noPhoto?.on ? noPhotoBox(a.noPhoto, 'ans') : ''}`;
   h += `<div class="yn"><button class="btn ${a.st === 'ok' ? 'ok' : 'sec'}" data-act="ans" data-f="st" data-v="ok">${isCheck ? 'Ja, erledigt' : 'OK'}</button><button class="btn ${a.st === 'nok' ? 'bad' : 'sec'}" data-act="ans" data-f="st" data-v="nok">${isCheck ? 'Nein' : 'Nicht OK'}</button></div>`;
   if (a.st === 'nok') {
@@ -388,6 +406,7 @@ function stepBody(c, d, step, idx, a) {
   return h;
 }
 function stepSummary(s, a) {
+  if (s.type === 'parts') return a.st === 'none' ? 'Keine Teile' : partsTxt(a.parts || []);
   if (a.st === 'ok') return s.type === 'check' ? 'Ja' : 'OK';
   return `${s.type === 'check' ? 'Nein' : 'Nicht OK'}${a.reason ? ' · ' + a.reason : ''}${a.note ? ' · ' + a.note : ''}`;
 }
@@ -406,8 +425,8 @@ V.device = () => {
   const pills = steps.map((s, i) => `<span class="pill ${d.ans[s.id]?.doneAt ? 'done' : i === idx ? 'now' : ''}"></span>`).join('');
   const lastDone = idx === -1 ? steps.length - 1 : idx - 1;
   const fam = c.art === 'wk' ? famObj(c, d.fam).name : ARTEN[c.art].name;
-  const nextPhotoStep = idx === -1 ? -1 : steps.findIndex((s, i) => i >= idx && s.photo && !(d.ans[s.id]?.photos || []).length && !d.ans[s.id]?.doneAt);
-  const allOkLabel = nextPhotoStep === idx ? '' : nextPhotoStep > idx ? `Alles OK bis Schritt ${nextPhotoStep + 1} (Foto)` : 'Alles OK';
+  const nextPhotoStep = idx === -1 ? -1 : steps.findIndex((s, i) => i >= idx && !d.ans[s.id]?.doneAt && ((s.photo && (d.ans[s.id]?.photos || []).length < s.photo && !d.ans[s.id]?.noPhoto?.on) || s.type === 'parts'));
+  const allOkLabel = nextPhotoStep === idx ? '' : nextPhotoStep > idx ? `Alles OK bis Schritt ${nextPhotoStep + 1} (${steps[nextPhotoStep].type === 'parts' ? 'Teile' : 'Foto'})` : 'Alles OK';
   const cards = steps.map((s, i) => {
     const a = d.ans[s.id] || {};
     if (a.doneAt) return `<div class="card step-done"><span class="dot ${a.st === 'nok' ? '' : 'ok'}" style="${a.st === 'nok' ? 'background:var(--bad)' : ''}">${a.st === 'nok' ? '!' : ICON.check}</span><div class="grow"><b>${i + 1} · ${esc(s.q)}</b><div class="small muted">${esc(stepSummary(s, a))}${(a.photos || []).length ? ` · ${a.photos.length} Foto(s)` : ''}${a.noPhoto?.on ? ' · Foto nicht möglich' : ''}</div></div>
@@ -605,6 +624,7 @@ const ACT = {
     const s = curStep(); if (!s) return; const a = stepAns();
     if (ds.f === 'st') {
       a.st = ds.v;
+      if (ds.v === 'none') delete a.parts;
       if (ds.v === 'ok') { delete a.reason; delete a.note; if (!s.photo) { delete a.noPhoto; } }
       // OK ohne weitere Pflichtangaben → Schritt sofort abschließen (spart einen Tipper)
       if (ds.v === 'ok' && !stepMissing(s, a).length) { a.doneAt = Date.now(); save(); render(); scrollToNow(); return; }
@@ -617,11 +637,16 @@ const ACT = {
     for (const s of stepsFor(c, d)) {
       const a = d.ans[s.id] = d.ans[s.id] || {};
       if (a.doneAt) continue;
+      if (s.type === 'parts') break;
       if (s.photo && (a.photos || []).length < s.photo && !(a.noPhoto?.on && (a.noPhoto.reason || '').trim())) break;
       a.st = 'ok'; a.doneAt = now; n++;
     }
     save(); render(); scrollToNow(); if (n) toast(`${n} Punkt(e) als OK abgeschlossen`);
   },
+  partAdd(ds) { const a = stepAns(); a.parts = a.parts || []; const p = a.parts.find(x => x.name === ds.v); if (p) p.qty++; else a.parts.push({ name: ds.v, qty: 1 }); a.st = 'ok'; save(); render(); },
+  partFree() { const v = ($('#part-free')?.value || '').trim(); if (!v) return; ACT.partAdd({ v }); },
+  partQty(ds) { const a = stepAns(); const p = a.parts[+ds.i]; p.qty = Math.max(1, p.qty + +ds.d); save(); render(); },
+  partDel(ds) { const a = stepAns(); a.parts.splice(+ds.i, 1); save(); render(); },
   undoStep(ds) { const d = curDev(); delete d.ans[ds.id].doneAt; delete d.pass; save(); render(); },
   pass(ds) { curDev().pass = ds.v; save(); render(); },
   ceAdd(ds) { const d = curDev(); d.ce = d.ce || {}; d.ce[ds.k] = d.ce[ds.k] ? d.ce[ds.k].replace(/\s*$/, '') + (/[.!?]$/.test(d.ce[ds.k].trim()) ? ' ' : '. ') + ds.v : ds.v; save(); render(); },
@@ -770,8 +795,8 @@ async function shareFile(blob, name, type) {
 }
 const pdfName = c => `ServiceNotes_${(c.parent || c.kunde || 'Einsatz').replace(/[^\wäöüÄÖÜß-]/g, '_')}_${fmtD(c.createdAt).split('.').reverse().join('-')}.pdf`;
 function buildCsv(c) {
-  const rows = [['Child-Case', 'Seriennummer', 'Typ', 'Ergebnis', 'Flow', 'Description of Problem', 'Cause of Problem', 'Solution of Problem']];
-  c.devices.forEach(d => rows.push([d.child, d.sn, d.typ, STATUS[devStatus(c, d)][0], flowOf(c, d), d.ce?.desc || '', d.ce?.cause || '', d.ce?.sol || '']));
+  const rows = [['Child-Case', 'Seriennummer', 'Typ', 'Ergebnis', 'Flow', 'Description of Problem', 'Cause of Problem', 'Solution of Problem', 'Ersatz-/Wartungsteile']];
+  c.devices.forEach(d => rows.push([d.child, d.sn, d.typ, STATUS[devStatus(c, d)][0], flowOf(c, d), d.ce?.desc || '', d.ce?.cause || '', d.ce?.sol || '', partsTxt(partsOf(c, d))]));
   return '\uFEFF' + rows.map(r => r.map(x => `"${String(x ?? '').replace(/"/g, '""')}"`).join(';')).join('\r\n');
 }
 
@@ -789,7 +814,7 @@ function devPhotos(c, d) {
   return [...issue, ...routine, ...(d.photos || [])];
 }
 function devFinding(c, d) {
-  const parts = stepsFor(c, d).filter(s => d.ans[s.id]?.st === 'nok').map(s => { const a = d.ans[s.id]; return `${s.q}: ${[a.reason, a.note].filter(Boolean).join(' – ') || 'nicht OK'}`; });
+  const parts = stepsFor(c, d).filter(s => d.ans[s.id]?.st === 'nok').map(s => { const a = d.ans[s.id]; const rec = a.reason && s.rec?.[a.reason]; return `${s.q.split(' (')[0]}: ${[a.reason, a.note].filter(Boolean).join(' – ') || 'nicht OK'}${rec ? '. Empfehlung: ' + rec.replace(/\.$/, '') : ''}`; });
   stepsFor(c, d).filter(s => d.ans[s.id]?.noPhoto?.on).forEach(s => parts.push(`Kein Foto bei „${s.q}“ (${d.ans[s.id].noPhoto.reason})`));
   return parts.join('. ');
 }
@@ -931,7 +956,8 @@ async function renderPdf(c, pageRef) {
     const lw = photos.length ? 190 : 0, rx = M + 10 + (lw ? lw + 14 : 0), rw = A4[0] - M - 10 - rx;
     const checkRows = Math.ceil(steps.length / 2);
     const finding = st === 'ok' ? 'Keine Auffälligkeiten. Gerät in funktionsfähigem Zustand übergeben.' : devFinding(c, d);
-    const fLines = wrap((st === 'fail' ? 'Handlungsbedarf: ' : st === 'note' ? 'Hinweis: ' : '') + finding, F, 8.5, rw - 20);
+    const pl = partsOf(c, d); const hasPartsStep = steps.some(s => s.type === 'parts');
+    const fLines = wrap((st === 'fail' ? 'Handlungsbedarf: ' : st === 'note' ? 'Hinweis: ' : '') + finding + (hasPartsStep ? '\nErsatz- und Wartungsteile: ' + (pl.length ? partsTxt(pl) : 'keine') : ''), F, 8.5, rw - 20);
     const rightH = 26 + checkRows * 12.5 + 10 + fLines.length * 11 + 14;
     const leftH = photos.length ? (photos.length > 1 ? 110 + 6 + 66 : 140) : 0;
     const h = 24 + 10 + Math.max(leftH, rightH) + 10;
@@ -947,7 +973,7 @@ async function renderPdf(c, pageRef) {
     const yr = y; metaRow(d, rx, rw); y = yr - 20; page.drawLine({ start: { x: rx, y }, end: { x: rx + rw, y }, thickness: .6, color: C.l }); y -= 14;
     const cw = rw / 2;
     steps.forEach((s, i) => { const a = d.ans[s.id] || {}; const x = rx + (i % 2) * cw, yy = y - Math.floor(i / 2) * 12.5;
-      const ic = a.st === 'nok' ? (s.critical || (needsPassQ(c, d) && d.pass === 'nein') ? 'fail' : 'note') : 'ok';
+      const ic = s.type === 'parts' ? 'ok' : a.st === 'nok' ? (s.critical || (needsPassQ(c, d) && d.pass === 'nein') ? 'fail' : 'note') : 'ok';
       icon(ic, x, yy - 2, 8); T(s.q.split(' (')[0], x + 12, yy, { s: 8, b: a.st === 'nok', max: cw - 16 }); });
     const fy = top - h + 10; const fh = fLines.length * 11 + 10;
     R(rx, fy, rw, fh, C.s); R(rx, fy, 3, fh, st === 'fail' ? C.red : st === 'note' ? C.y : C.k);
@@ -980,10 +1006,10 @@ async function renderPdf(c, pageRef) {
 
   /* ---------- Fotodokumentation der übrigen Geräte (kompaktes Raster) */
   const SUBF = 'Fotodokumentation';
-  const fotoItems = ordered.filter(d => !needsBigCard(c, d)).flatMap(d => devPhotos(c, d).map((p, i, a) => [p, d, i, a.length]));
+  const fotoItems = ordered.flatMap(d => { const all = devPhotos(c, d); return all.map((p, i) => [p, d, i, all.length]).slice(needsBigCard(c, d) ? (all.length > 1 ? 3 : 1) : 0); });
   if (fotoItems.length) {
     y -= 8; ensure(150, SUBF); sectionTitle('Fotodokumentation');
-    T('Fotos der unauffälligen Geräte, sortiert nach Linie.', M, y - 2, { s: 8, c: C.g }); y -= 16;
+    T('Alle weiteren Fotos, sortiert nach Linie.', M, y - 2, { s: 8, c: C.g }); y -= 16;
     const per = 6, gap = 6, fw = (CW - gap * (per - 1)) / per, fh = fw * 0.75, rowH = fh + 22;
     let lastG = null, col = 0;
     for (const [pid, d, i, n] of fotoItems) {
