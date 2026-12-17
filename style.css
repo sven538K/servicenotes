@@ -23,8 +23,9 @@ button,input,textarea,select{font:inherit;color:inherit}
 .top{position:sticky;top:0;z-index:20;background:var(--dark);color:#fff;padding:calc(var(--safe-top) + min(var(--safe-top), 20px) + 10px) 16px 10px;display:flex;align-items:center;gap:12px;min-height:var(--top-h);border-bottom:4px solid var(--accent)}
 .top .back{background:none;border:0;color:var(--accent);font-size:17px;font-weight:600;padding:8px 4px;min-height:44px;display:flex;align-items:center;gap:6px}
 .top .title{font-weight:700;font-size:18px;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.top .brand{flex:1;text-align:center;font-weight:700;font-size:18px;padding-left:70px}
-.top .brand img{height:30px;display:block;margin:0 auto}
+/* Titel und Online-Anzeige gleich breit, damit das Logo genau mittig sitzt */
+.top:has(.brand) .net{flex:1}
+.top .brand img{height:30px;display:block}
 .top .net{min-width:58px;justify-content:flex-end;font-size:13px;color:#CFCFCF;display:flex;align-items:center;gap:6px}
 .top .net i{width:9px;height:9px;border-radius:5px;background:#F59E0B;display:inline-block}
 .top .net.on i{background:#22C55E}

@@ -417,9 +417,9 @@ function ctxObj(ctx) {
 const TABS = { home: ['Übersicht', 'plan'], erledigt: ['Erledigt', 'done'], zeiten: ['Zeiten', 'clock'], kunden: ['Kunden', 'people'], settings: ['Einstellungen', 'gear'] };
 const topbar = (title, back) => `<header class="top">${back ? `<button class="back" data-act="go" data-view="${back === 'home' ? ui.tab : back}">‹ Zurück</button>` : ''}<div class="title">${esc(title)}</div>${netz()}</header>`;
 // Firmenlogo (optional) steckt in der privaten Checklisten-Datei, nie im öffentlichen Code. Nur Anzeige in der App, nicht im Bericht.
-const logo = () => /^data:image\/(png|jpeg);base64,[\w+/=]+$/.test(CHECKLIST.logo || '') ? `<img src="${CHECKLIST.logo}" alt="${esc(CHECKLIST.name)}">` : 'ServiceNotes';
+const logo = () => /^data:image\/(png|jpeg);base64,[\w+/=]+$/.test(CHECKLIST.logo || '') ? `<img src="${CHECKLIST.logo}" alt="${esc(CHECKLIST.name)}">` : '';
 const netz = () => `<div class="net ${navigator.onLine ? 'on' : ''}"><i></i><span>${navigator.onLine ? 'Online' : 'Offline'}</span></div>`;
-const shell = html => `<header class="top"><div class="brand">${logo()}</div>${netz()}</header>` + `<div class="shell"><nav class="side">${Object.entries(TABS).map(([k, [n, i]]) => `<button class="${ui.view === k ? 'on' : ''}" data-act="go" data-view="${k}">${ICON[i]}<span>${n}</span></button>`).join('')}</nav><main class="wrap">${html}</main></div>`;
+const shell = html => `<header class="top"><div class="title">ServiceNotes</div><div class="brand">${logo()}</div>${netz()}</header>` + `<div class="shell"><nav class="side">${Object.entries(TABS).map(([k, [n, i]]) => `<button class="${ui.view === k ? 'on' : ''}" data-act="go" data-view="${k}">${ICON[i]}<span>${n}</span></button>`).join('')}</nav><main class="wrap">${html}</main></div>`;
 const V = {};
 
 function caseCard(c) {
