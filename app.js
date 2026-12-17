@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.3.1';
+const APP_VERSION = '0.3.2';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -103,15 +103,17 @@ function save(c = cur(), now = false) {
 /* ------------------------------------------------------------ Gerätetyp / Familie */
 const SN_RE = /(SN-\d{3,5}-\d{3,5}|\d{2,6}\/\d{2,6}-\d{3,5})\s*$/i;
 function familyOf(c, typ) {
-  const T = String(typ || '').toUpperCase().replace(/^MESSKOPF\s+/, '');
-  const f = (c.checklist.families || []).find(f => (f.match || []).some(m => T.startsWith(m.toUpperCase()) || T.includes(m.toUpperCase())));
+  const T = normTyp(String(typ || '').replace(/^MESSKOPF\s+/i, ''));
+  const f = (c.checklist.families || []).find(f => (f.match || []).some(m => T.includes(normTyp(m))));
   return f ? f.id : (c.checklist.fallback?.id || 'allgemein');
 }
+const normTyp = s => String(s || '').toUpperCase().replace(/\s+/g, '');
 function famObj(c, id) { return (c.checklist.families || []).find(f => f.id === id) || c.checklist.fallback; }
 function stepsFor(c, d) {
   if (c.art === 'rep') return c.checklist.repair.steps;
   if (c.art === 'ibn') return c.checklist.commissioning.steps;
-  return famObj(c, d.fam).steps;
+  // Schritte mit onlyTyp gelten nur für bestimmte Varianten (z. B. Antriebsrad nur bei CENTERWAVE 1200/1600)
+  return famObj(c, d.fam).steps.filter(s => !s.onlyTyp || s.onlyTyp.some(m => normTyp(d.typ).includes(normTyp(m))));
 }
 
 /* ------------------------------------------------------------ Fachlogik */
