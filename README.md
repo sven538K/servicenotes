@@ -15,9 +15,13 @@ Eingebaut ist nur eine neutrale Demo-Checkliste. Die echten Checklisten sind ein
 geladen wird. Sie wird nur im Speicher des Geräts abgelegt und gehört **nicht** in dieses Repo.
 
 ## Ablauf
-Einsatz anlegen (Parent-Case) → CE-Excel unbearbeitet importieren → Ankunft / Arbeitsbeginn stempeln → Foto Kundenzustand vorher →
+Einsatz anlegen, gern im Voraus mit Kalenderwoche (später jederzeit über **Bearbeiten** änderbar) → CE-Excel unbearbeitet importieren → beim Kunden **Einsatz starten** → Foto Kundenzustand vorher →
 Checkliste pro Gerät (OK / nicht OK, „Alles OK“, Pflichtfotos) → Foto Kundenzustand nachher → Übergabe-Check → Einsatz abschließen →
 PDF-Bericht + CE-Übertragung (Flow pro Gerät, Texte für `Device_calibration_failed`).
+
+## Reisezeiten
+Pro Einsatz lassen sich Start, Ankunft, Ende und Pausen festhalten. Die App rechnet daraus pro Tag Reisezeit Fahrzeugführer, Reisezeit und Arbeit extern in Dezimalstunden (12:00–13:15 = 1,25).
+Diese Zeiten sind nur für den eigenen Reisebericht. Sie stehen **nicht** im Kundenbericht.
 
 ## Datensicherung
 **Einstellungen → Alles sichern** packt alle Einsätze, Fotos, Checklisten und Einstellungen in eine ZIP-Datei und öffnet das Teilen-Menü.

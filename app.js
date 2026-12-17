@@ -1,4 +1,4 @@
-/* ServiceNotes v0.2 – Offline-Doku für den Außendienst.
+/* ServiceNotes – Offline-Doku für den Außendienst.
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
@@ -38,7 +38,7 @@ const ICON = {
   warn: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 3l10 18H2z"/><path d="M12 10v5"/><path d="M12 18v.5"/></svg>',
   copy: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>'
 };
-function toast(msg) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2800); }
+function toast(msg) { document.querySelector('.toast')?.remove(); const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2800); }
 
 /* ------------------------------------------------------------ Speicher */
 const DB = {
@@ -122,13 +122,15 @@ const cur = () => cases.find(c => c.id === ui.caseId);
 const curDev = () => cur()?.devices.find(d => d.id === ui.devId);
 
 let saveTimer = null;
-function save(c = cur(), now = false) {
+function save(c = cur(), now = false, feld = 'updatedAt') {
   if (!c) return;
-  c.updatedAt = Date.now(); markDirty(); clearTimeout(saveTimer);
+  c[feld] = Date.now(); markDirty(); clearTimeout(saveTimer);
   const doIt = () => DB.put('cases', clone(c)).catch(e => alert('Speichern fehlgeschlagen: ' + e));
   if (now) return doIt();
   saveTimer = setTimeout(doIt, 250);
 }
+
+const saveReise = () => save(cur(), true, 'reiseAt');
 
 /* ------------------------------------------------------------ Datensicherung
    Eine ZIP-Datei mit allen Einsätzen, Fotos, Checklisten und Einstellungen. Geht nur über das Teilen-Menü raus,
@@ -275,6 +277,49 @@ const startOf = c => c.startedAt || tv(c.times?.ankunft) || tv(c.times?.beginn) 
 const hasReise = c => Object.values(c.reise?.tage || {}).some(t => t.e.length);
 const phase = c => c.closed?.at ? 'done' : startOf(c) || hasReise(c) ? 'run' : 'plan';
 const unlocked = c => !!startOf(c) && zustandOk(c.zustand.vorher);
+/* Reisezeiten: nur für Svens Reisebericht, nie im Kundenbericht.
+   c.reise.tage['JJJJ-MM-TT'] = { e: [{ id, a: Ereignis, t: 'HH:MM', kat?: abweichende Zeitart, txt? }], ueber?: true }
+   Jedes Ereignis bestimmt, als was die Zeit DANACH zählt, bis zum nächsten Ereignis. */
+const KAT = { fahrt: 'Reisezeit Fahrzeugführer', reise: 'Reisezeit', arbeit: 'Arbeit extern' };
+const EV = {
+  startFirma: ['Start Firma', 'fahrt'], startZuhause: ['Start Zuhause', 'fahrt'], startHotel: ['Start Hotel', 'fahrt'], startFahrt: ['Start Fahren', 'fahrt'],
+  anKunde: ['Ankunft Kunde', 'arbeit'], endeKunde: ['Ende Kunde', 'fahrt'],
+  anFlug: ['Ankunft Flughafen', 'reise'], anBahn: ['Ankunft Bahnhof', 'reise'],
+  anHotel: ['Ankunft Hotel', ''], anFirma: ['Ankunft Firma', ''], anZuhause: ['Ankunft Zuhause', ''],
+  pause: ['Pause Anfang', ''], pauseEnde: ['Pause Ende', null], frei: ['Anderes', 'reise']
+};
+const evName = e => e.a === 'frei' && e.txt ? e.txt : EV[e.a][0];
+const minOf = t => +t.slice(0, 2) * 60 + +t.slice(3, 5);
+const std = min => (min / 60).toFixed(2).replace('.', ',');
+const wtag = s => ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'][dayOf(s).getDay()];
+const reiseTage = c => Object.keys(c.reise?.tage || {}).filter(d => c.reise.tage[d].e.length || tagKat(c, addDays(d, -1))).sort();
+// Punkte des Tages mit Zeitart danach; lief der Vortag über Mitternacht, beginnt der Tag um 00:00
+function tagPunkte(c, day) {
+  const T = c.reise?.tage || {}, carry = tagKat(c, addDays(day, -1)), out = carry ? [{ t: '00:00', kat: carry, n: 'Mitternacht' }] : []; let vorPause = 'arbeit';
+  [...(T[day]?.e || [])].sort((a, b) => a.t < b.t ? -1 : a.t > b.t ? 1 : 0).forEach(e => {
+    if (e.a === 'pause') vorPause = out.length ? out[out.length - 1].kat : 'arbeit';
+    out.push({ t: e.t, kat: e.kat ?? (e.a === 'pauseEnde' ? vorPause : EV[e.a][1]), n: evName(e), e });
+  });
+  return out;
+}
+// Zeitart, die über Mitternacht in den nächsten Tag weiterläuft ('' = keine)
+function tagKat(c, day) { const t = c.reise?.tage?.[day]; return t?.ueber ? tagPunkte(c, day).pop()?.kat || '' : ''; }
+function tagCalc(c, day) {
+  const p = tagPunkte(c, day), sum = { fahrt: 0, reise: 0, arbeit: 0 }, last = p[p.length - 1];
+  p.forEach((x, i) => { x.bis = p[i + 1]?.t || (x.kat && c.reise.tage[day]?.ueber ? '24:00' : null); x.min = x.bis ? minOf(x.bis) - minOf(x.t) : 0; if (x.kat && x.bis) sum[x.kat] += x.min; });
+  return { p, sum, offen: last?.kat && !last.bis ? last.kat : '' };
+}
+// Was kommt als Nächstes? Passend zur letzten Zeitart
+function evNext(c, day) {
+  const p = tagPunkte(c, day), l = p[p.length - 1];
+  if (!l) return ['startFirma', 'startZuhause', 'startHotel', 'anKunde'];
+  if (l.e?.a === 'pause') return ['pauseEnde'];
+  return { fahrt: ['anKunde', 'anHotel', 'anFlug', 'anFirma', 'anZuhause'], reise: ['startFahrt', 'anKunde', 'anHotel', 'anZuhause'], arbeit: ['endeKunde', 'pause'], '': ['startHotel', 'startFirma', 'startZuhause', 'startFahrt'] }[l.kat];
+}
+function reiseText(c) {
+  return reiseTage(c).map(d => { const r = tagCalc(c, d); return `${wtag(d)} ${dm(d)}\n` + r.p.map(x => `${x.n} ${x.t}`).join('\n') + '\n' + Object.entries(KAT).filter(([k]) => r.sum[k]).map(([k, n]) => `${n}: ${std(r.sum[k])}`).join('\n'); }).join('\n\n');
+}
+
 // Adresse und Ansprechpartner (adresse/ap = Textfelder bis v0.4)
 const addrLines = c => (c.adr ? [c.adr.str, [c.adr.plz, c.adr.ort].filter(Boolean).join(' ')] : [c.adresse]).filter(Boolean);
 const ortOf = c => c.adr?.ort || c.land || '';
@@ -413,6 +458,34 @@ V.erledigt = () => {
     ${list.map(c => { const j = new Date(c.closed.at).getFullYear(); const h = j !== y ? secHead(j) : ''; y = j; return h + caseCard(c); }).join('') || `<div class="card muted">${all.length ? 'Keine Treffer.' : 'Abgeschlossene Einsätze landen automatisch hier.'}</div>`}`);
 };
 
+V.zeiten = () => {
+  const rang = { run: 0, plan: 1, done: 2 };
+  const list = cases.filter(c => c.v === 2 && (phase(c) !== 'done' || hasReise(c))).sort((a, b) => rang[phase(a)] - rang[phase(b)] || (phase(a) === 'plan' ? ((a.woche || '9') < (b.woche || '9') ? -1 : 1) : stand(b) - stand(a)));
+  return shell(`<div><h1>Zeiten</h1><div class="small muted">Nur für deinen Reisebericht. Steht nie im Kundenbericht.</div></div>
+    ${list.map(c => { const t = reiseTage(c); return `<div class="card case" data-act="openZeiten" data-id="${c.id}"><div class="main"><b>${esc(c.kunde || 'Kunde noch offen')}</b><div class="small muted">${t.length ? `${dm(t[0])}${t.length > 1 ? '–' + dm(t[t.length - 1]) : ''} · ${nOf(t.length, 'Tag', 'Tage')}` : 'Noch keine Zeiten'} · ${esc(c.parent || 'ohne Parent-Case')}</div></div>${phase(c) === 'run' ? '<span class="badge b-run">In Arbeit</span>' : phase(c) === 'plan' ? `<span class="badge b-open">${c.woche ? kwName(c.woche) : 'Geplant'}</span>` : '<span class="badge b-ok">Erledigt</span>'}</div>`; }).join('') || '<div class="card muted">Zeiten gehören immer zu einem Einsatz. Leg zuerst einen an.</div>'}`);
+};
+V.reise = () => {
+  const c = cur(), heute = today(), tage = reiseTage(c), zeigen = [...new Set([heute, ...tage])].sort().reverse();
+  const karte = d => {
+    const r = tagCalc(c, d), next = evNext(c, d);
+    return `<div class="card stack"><div class="row"><h2 class="grow">${d === heute ? 'Heute · ' : ''}${wtag(d)} ${dm(d)}</h2></div>
+      ${r.p.length ? `<div class="zt">${r.p.map(x => `${x.e ? `<button class="zt-e" data-act="evEdit" data-d="${d}" data-id="${esc(x.e.id)}"><b>${x.t}</b><span class="grow">${esc(x.n)}</span><span class="small muted">ändern</span></button>` : `<div class="zt-e"><b>${x.t}</b><span class="grow">Weiter vom Vortag</span></div>`}
+        ${x.bis ? `<div class="zt-s ${x.kat || 'null'}"><span class="grow">${x.kat ? KAT[x.kat] : 'zählt nicht'}</span>${x.kat ? `<b>${std(x.min)}</b>` : ''}</div>` : ''}`).join('')}${c.reise.tage[d]?.ueber && r.p[r.p.length - 1].kat ? `<div class="zt-e"><b>24:00</b><span class="grow">Geht am nächsten Tag weiter</span><button class="btn ghost small" data-act="ueber" data-d="${d}">aufheben</button></div>` : ''}</div>` : ''}
+      ${c.reise?.tage?.[d]?.ueber ? '' : `<div class="field">${r.p.length ? 'Als Nächstes' : 'Womit geht der Tag los?'}<div class="chips">${next.map((a, i) => `<button class="chip ${i === 0 && (r.offen || !r.p.length) ? 'on' : ''}" data-act="evAdd" data-d="${d}" data-a="${a}">${EV[a][0]}</button>`).join('')}<button class="chip" data-act="evAdd" data-d="${d}" data-a="">Anderes …</button></div></div>`}
+      ${r.offen && d !== heute ? `<div class="lockinfo" style="background:var(--warnbg);color:var(--warnfg)">${ICON.warn}<span class="grow">Der Tag hat noch kein Ende. Die Zeit nach ${r.p[r.p.length - 1].t} zählt noch nicht.</span></div>` : ''}
+      ${r.offen ? `<button class="btn ghost small" data-act="ueber" data-d="${d}">Geht über Mitternacht weiter (z. B. Nachtflug)</button>` : ''}</div>`;
+  };
+  const ges = { fahrt: 0, reise: 0, arbeit: 0 };
+  const zeilen = tage.map(d => { const { sum } = tagCalc(c, d); Object.keys(ges).forEach(k => ges[k] += sum[k]); return `<tr><td>${wtag(d)} ${dm(d)}</td>${Object.keys(KAT).map(k => `<td>${sum[k] ? std(sum[k]) : '–'}</td>`).join('')}</tr>`; }).join('');
+  return topbar('Zeiten · ' + (c.kunde || 'Einsatz'), ui.tab === 'zeiten' ? 'home' : 'case') + `<main class="wrap">
+    <div class="small muted">Nur für deinen Reisebericht. Steht nie im Kundenbericht und lässt sich auch nach dem Abschluss noch ändern.</div>
+    ${karte(zeigen.includes(heute) ? heute : zeigen[0])}
+    ${tage.length ? `<div class="card stack"><h2>Stunden zum Abschreiben</h2><table class="ztab"><thead><tr><th>Tag</th>${Object.values(KAT).map(n => `<th>${n}</th>`).join('')}</tr></thead><tbody>${zeilen}</tbody><tfoot><tr><td>Gesamt</td>${Object.keys(KAT).map(k => `<td>${std(ges[k])}</td>`).join('')}</tr></tfoot></table>
+      <pre id="zt-text" hidden>${esc(reiseText(c))}</pre><button class="btn sec" data-act="copy" data-target="zt-text">${ICON.copy} Alles als Text kopieren</button></div>` : ''}
+    ${zeigen.filter(d => d !== heute).map(karte).join('')}
+    <button class="btn sec" data-act="tagAdd">+ Anderer Tag</button></main>`;
+};
+
 // Kunden ergeben sich aus den Einsätzen, es gibt keine zweite Datenhaltung. Der neueste Einsatz mit Angaben zählt.
 function kundenListe() {
   const m = new Map();
@@ -517,6 +590,7 @@ V.case = () => {
         <div class="small muted">${[ARTEN[c.art].name, c.parent || 'ohne Parent-Case', c.woche ? kwLabel(c.woche) : ''].filter(Boolean).map(esc).join(' · ')}</div></div>${locked ? '' : '<button class="btn sec" data-act="go" data-view="edit">Bearbeiten</button>'}</div>
       ${kontaktHtml(c)}</div>
     ${started ? zustandCard(c, 'vorher') : `<div class="card stack"><button class="btn pri big" data-act="startCase">Beim Kunden angekommen – Einsatz starten</button><div class="small muted">Danach: Kundenzustand fotografieren, dann sind die Checklisten frei. Die Geräteliste kannst du jetzt schon laden.</div></div>`}
+    ${(() => { const r = tagCalc(c, today()), l = r.p[r.p.length - 1]; return `<div class="card row"><div class="grow"><b>Meine Zeiten</b><div class="small muted">${l ? `Heute zuletzt: ${esc(l.n)} ${l.t}` : 'Heute noch nichts eingetragen'}</div></div><button class="btn sec" data-act="go" data-view="reise">${ICON.clock} Öffnen</button></div>`; })()}
     <div class="stages">${st(1, 'Geräte', `${done} / ${n} erledigt`)}${st(2, 'Übergabe-Check', sg >= 2 ? (c.ue?.doneAt ? 'erledigt' : 'jetzt dran') : 'nach allen Geräten')}${st(3, 'Abschluss', sg >= 3 ? (c.closed?.at ? 'erledigt' : 'jetzt dran') : 'nach Übergabe')}</div>
     ${locked ? `<button class="btn ok big" data-act="go" data-view="done">Bericht &amp; CE-Übertragung</button>` : ''}
     <div class="card stack">
@@ -721,6 +795,24 @@ function stepAns() { const c = cur(), d = curDev(); const s = stepsFor(c, d).fin
 function curStep() { const c = cur(), d = curDev(); return stepsFor(c, d).find(x => !d.ans[x.id]?.doneAt); }
 function newDevice(c, sn, typ, child) { return { id: uid(), sn, typ, fam: familyOf(c, typ), child: child || '', ans: {} }; }
 
+const evOpts = sel => Object.entries(EV).map(([k, [n]]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${n}</option>`).join('');
+function evPush(c, day, e) { c.reise = c.reise || { tage: {} }; const t = c.reise.tage[day] = c.reise.tage[day] || { e: [] }; t.e.push({ id: uid(), ...e }); }
+// Liefert { a, t, kat?, txt? }, 'del' oder null. nurZeit: Ereignis steht schon fest
+async function evModal(titel, e, nurZeit, loeschen) {
+  const r = await modal(`<h2>${titel}</h2>
+    ${nurZeit ? '' : `<label class="field">Was<select class="inp" name="a">${evOpts(e.a)}</select></label>`}
+    <label class="field">Uhrzeit<input class="inp" type="time" name="t" value="${esc(e.t)}"></label>
+    ${nurZeit ? '' : `<label class="field">Zeit danach zählt als<select class="inp" name="kat"><option value="auto">Automatisch (passend zum Eintrag)</option>${[...Object.entries(KAT), ['', 'Zählt nicht']].map(([k, n]) => `<option value="${k}" ${e.kat === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+    <label class="field">Eigener Text (nur bei „Anderes“)<input class="inp" name="txt" value="${esc(e.txt)}" placeholder="z. B. Ankunft Werkstatt"></label>`}
+    <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok" data-req="t">Übernehmen</button></div>
+    ${loeschen ? '<button class="btn ghost" style="color:var(--bad)" data-m="del">Eintrag löschen</button>' : ''}`);
+  if (!r || r.action === 'del') return r && 'del';
+  const a = r.a || e.a, out = { a, t: r.t.slice(0, 5) };
+  if (r.kat !== undefined && r.kat !== 'auto') out.kat = r.kat;
+  if (a === 'frei' && r.txt?.trim()) out.txt = r.txt.trim();
+  return out;
+}
+
 const ACT = {
   noop() { },
   go(ds) { if (ds.view === 'case') ui.devId = null; if (TABS[ds.view]) ui.search = ''; go(ds.view); },
@@ -745,7 +837,36 @@ const ACT = {
     Object.assign(c, f); delete c.adresse; delete c.ap;
     await save(c, true); go('case'); toast('Gespeichert');
   },
-  startCase() { const c = cur(); c.startedAt = Date.now(); save(); render(); },
+  startCase() {
+    const c = cur(); c.startedAt = Date.now(); save(c, true);
+    if (!c.reise?.tage?.[today()]?.e.some(e => e.a === 'anKunde')) { evPush(c, today(), { a: 'anKunde', t: fmtT(Date.now()) }); saveReise(); toast('Gestartet. „Ankunft Kunde“ steht in deinen Zeiten.'); }
+    render();
+  },
+  openZeiten(ds) { ui.caseId = ds.id; go('reise'); },
+  async evAdd(ds) {
+    // Heute: ein Tipp stempelt sofort. Andere Tage und „Anderes“: Uhrzeit abfragen.
+    if (ds.a && ds.d === today()) { evPush(cur(), ds.d, { a: ds.a, t: fmtT(Date.now()) }); saveReise(); render(); return; }
+    const r = await evModal(`${ds.a ? EV[ds.a][0] : 'Eintrag'} · ${wtag(ds.d)} ${dm(ds.d)}`, { a: ds.a || 'startFahrt', t: ds.d === today() ? fmtT(Date.now()) : '' }, !!ds.a);
+    if (r) { evPush(cur(), ds.d, r); saveReise(); render(); }
+  },
+  async evEdit(ds) {
+    const c = cur(), tag = c.reise.tage[ds.d], e = tag.e.find(x => x.id === ds.id); if (!e) return;
+    const r = await evModal(`Eintrag ändern · ${wtag(ds.d)} ${dm(ds.d)}`, e, false, true); if (!r) return;
+    tag.e = tag.e.filter(x => x !== e); if (r !== 'del') tag.e.push({ ...r, id: e.id });
+    if (!tag.e.length) delete c.reise.tage[ds.d];
+    saveReise(); render();
+  },
+  ueber(ds) {
+    const T = cur().reise.tage, n = addDays(ds.d, 1);
+    if (T[ds.d].ueber) delete T[ds.d].ueber; else { T[ds.d].ueber = true; T[n] = T[n] || { e: [] }; }
+    saveReise(); render();
+  },
+  async tagAdd() {
+    const r = await modal(`<h2>Anderer Tag</h2><label class="field">Datum<input class="inp" type="date" name="d" value="${addDays(today(), -1)}"></label>
+      <label class="field">Erster Eintrag<select class="inp" name="a">${evOpts('startFirma')}</select></label><label class="field">Uhrzeit<input class="inp" type="time" name="t"></label>
+      <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok" data-req="d,t">Hinzufügen</button></div>`);
+    if (r) { evPush(cur(), r.d, { a: r.a, t: r.t.slice(0, 5) }); saveReise(); render(); }
+  },
   async addDev() {
     const c = cur();
     const known = [...new Set([...c.devices.map(d => d.typ), ...(c.checklist.families || []).map(f => f.match?.[0])].filter(Boolean))];
@@ -862,7 +983,7 @@ const ACT = {
     catch { toast('Kopieren nicht möglich – Text lange antippen'); }
   },
   async nachtrag() {
-    const r = await modal(`<h2>Nachtrag</h2><div class="small muted">Wird mit Datum und Uhrzeit angehängt. Der unterschriebene Teil bleibt unverändert.</div>
+    const r = await modal(`<h2>Nachtrag</h2><div class="small muted">Wird mit Datum und Uhrzeit angehängt. Der abgeschlossene Teil bleibt unverändert.</div>
       <label class="field">Text (Pflicht)<textarea class="inp" name="text"></textarea></label>
       <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok" data-req="text">Hinzufügen</button></div>`);
     if (!r) return; const c = cur(); c.nachtraege.push({ at: Date.now(), text: r.text.trim() }); save(); render();
@@ -905,7 +1026,7 @@ document.addEventListener('input', e => { const el = e.target; if (el.dataset.bi
 document.addEventListener('change', async e => {
   const el = e.target;
   if (el.dataset.kunde !== undefined) {
-    const k = kundenListe().find(k => k.kunde.toLowerCase() === el.value.trim().toLowerCase()); if (!k) return;
+    const k = kundenListe().find(k => k.kunde.toLowerCase() === el.value.trim().toLowerCase()); if (!k) return; el.value = k.kunde;
     const set = (id, v) => { const i = $('#nc-' + id); if (v && !i.value.trim()) i.value = v; };
     ['str', 'plz', 'ort'].forEach(f => set(f, k.adr?.[f])); set('land', k.land); KONTAKTE.forEach(([n]) => ['name', 'tel'].forEach(f => set(`${n}-${f}`, k[n]?.[f]))); return;
   }
