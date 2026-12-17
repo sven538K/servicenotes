@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.6.3';
+const APP_VERSION = '0.7.0';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -29,6 +29,9 @@ const terminTxt = c => c.von ? `${c.von === c.bis ? `${wtag(c.von)} ${dm(c.von)}
 const kwLabel = mon => `${kwName(mon)} · ${dm(mon)}–${dm(addDays(mon, 6))}`;
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 const digits = s => String(s || '').replace(/\D/g, '');
+// Gerätedaten und Case-Nummern immer groß: GROSS fürs Feld (Anzeige + Tastatur), gross() für den Wert
+const GROSS = 'data-gross autocapitalize="characters" autocorrect="off" spellcheck="false" autocomplete="off"';
+const gross = s => (s || '').trim().toUpperCase();
 const clone = o => JSON.parse(JSON.stringify(o));
 const ICON = {
   plan: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/></svg>',
@@ -208,7 +211,9 @@ async function applyRestore({ zip, j }, plan) {
   photos.forEach(p => { photoURL.set(p.id, URL.createObjectURL(p.blob)); photoMeta.set(p.id, { ts: p.ts, label: p.label }); });
   cases = [...cases.filter(c => !put.some(n => n.id === c.id)), ...put];
   // Einstellungen nur ergänzen, nichts auf diesem Gerät überschreiben
-  ['name', 'firma'].forEach(k => { if (!settings[k] && j.settings?.[k]) settings[k] = String(j.settings[k]); }); localStorage.setItem('sn-settings', JSON.stringify(settings));
+  ['name', 'firma'].forEach(k => { if (!settings[k] && j.settings?.[k]) settings[k] = String(j.settings[k]); });
+  const jf = j.settings?.felder; if (!settings.felder && Array.isArray(jf)) settings.felder = jf.filter(f => f?.id && f.n && f.k in WIRKUNG).map(f => ({ id: String(f.id), n: String(f.n), k: f.k }));
+  localStorage.setItem('sn-settings', JSON.stringify(settings));
   let iv = {}; try { iv = JSON.parse(localStorage.getItem('sn-intervals') || '{}'); } catch { }
   localStorage.setItem('sn-intervals', JSON.stringify({ ...(j.intervals || {}), ...iv }));
   if (CHECKLIST.demo && j.checklist?.format === 'servicenotes-checklisten' && j.checklist.fallback?.steps) { CHECKLIST = j.checklist; localStorage.setItem('sn-checklist', JSON.stringify(CHECKLIST)); }
@@ -285,17 +290,25 @@ const startOf = c => c.startedAt || tv(c.times?.ankunft) || tv(c.times?.beginn) 
 const hasReise = c => Object.values(c.reise?.tage || {}).some(t => t.e.length);
 const phase = c => c.closed?.at ? 'done' : startOf(c) || hasReise(c) ? 'run' : 'plan';
 /* Reisezeiten: nur für Svens Reisebericht, nie im Kundenbericht.
-   c.reise.tage['JJJJ-MM-TT'] = { e: [{ id, a: Ereignis, t: 'HH:MM', kat?: abweichende Zeitart, txt? }], ueber?: true }
+   c.reise.tage['JJJJ-MM-TT'] = { e: [{ id, a: Feld-ID, n: Name, k: Wirkung, t: 'HH:MM', kat?: abweichende Zeitart, txt? }], ueber?: true }
+   Name und Wirkung stehen im Eintrag selbst: Felder ändern oder löschen lässt alte Einträge unberührt (ohne n/k: Einträge bis v0.6).
    Jedes Ereignis bestimmt, als was die Zeit DANACH zählt, bis zum nächsten Ereignis. */
 const KAT = { fahrt: 'Reisezeit Fahrzeugführer', reise: 'Reisezeit', arbeit: 'Arbeit extern' };
 const EV = {
   startFirma: ['Start Firma', 'fahrt'], startZuhause: ['Start Zuhause', 'fahrt'], startHotel: ['Start Hotel', 'fahrt'], startFahrt: ['Start Fahren', 'fahrt'],
   anKunde: ['Ankunft Kunde', 'arbeit'], endeKunde: ['Ende Kunde', 'fahrt'],
-  anFlug: ['Ankunft Flughafen', 'reise'], anBahn: ['Ankunft Bahnhof', 'reise'],
-  anHotel: ['Ankunft Hotel', ''], anFirma: ['Ankunft Firma', ''], anZuhause: ['Ankunft Zuhause', ''],
-  pause: ['Pause Anfang', ''], pauseEnde: ['Pause Ende', null], frei: ['Anderes', 'reise']
+  anHotel: ['Ankunft Hotel', ''], anFlug: ['Ankunft Flughafen', 'reise'], anBahn: ['Ankunft Bahnhof', 'reise'], anFirma: ['Ankunft Firma', ''], anZuhause: ['Ankunft Zuhause', ''],
+  pause: ['Pause Anfang', 'pause'], pauseEnde: ['Pause Ende', 'weiter']
 };
-const evName = e => e.a === 'frei' && e.txt ? e.txt : EV[e.a][0];
+// Was ein Feld bewirkt. „pause“ merkt sich die Zeitart davor, „weiter“ setzt sie fort
+const WIRKUNG = { ...KAT, '': 'Zählt nicht', pause: 'Pause (zählt nicht)', weiter: 'Weiter wie vor der Pause' };
+// Felder zum Antippen: frei anpassbar (settings.felder), sonst der Standard oben
+const FREI = { id: 'frei', n: 'Anderes', k: 'reise' };
+const stdFelder = () => Object.entries(EV).map(([id, [n, k]]) => ({ id, n, k }));
+const felder = () => settings.felder || stdFelder();
+const feldOf = id => felder().find(f => f.id === id) || FREI;
+const evName = e => e.a === 'frei' && e.txt ? e.txt : e.n ?? EV[e.a]?.[0] ?? FREI.n;
+const evWirkung = e => e.k ?? EV[e.a]?.[1] ?? FREI.k;
 const minOf = t => +t.slice(0, 2) * 60 + +t.slice(3, 5);
 const std = min => (min / 60).toFixed(2).replace('.', ',');
 const wtag = s => ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'][dayOf(s).getDay()];
@@ -304,8 +317,9 @@ const reiseTage = c => Object.keys(c.reise?.tage || {}).filter(d => c.reise.tage
 function tagPunkte(c, day) {
   const T = c.reise?.tage || {}, carry = tagKat(c, addDays(day, -1)), out = carry ? [{ t: '00:00', kat: carry, n: 'Mitternacht' }] : []; let vorPause = 'arbeit';
   [...(T[day]?.e || [])].sort((a, b) => a.t < b.t ? -1 : a.t > b.t ? 1 : 0).forEach(e => {
-    if (e.a === 'pause') vorPause = out.length ? out[out.length - 1].kat : 'arbeit';
-    out.push({ t: e.t, kat: e.kat ?? (e.a === 'pauseEnde' ? vorPause : EV[e.a][1]), n: evName(e), e });
+    const w = evWirkung(e);
+    if (w === 'pause') vorPause = out.length ? out[out.length - 1].kat : 'arbeit';
+    out.push({ t: e.t, kat: e.kat ?? (w === 'weiter' ? vorPause : w === 'pause' ? '' : w), n: evName(e), e });
   });
   return out;
 }
@@ -316,12 +330,14 @@ function tagCalc(c, day) {
   p.forEach((x, i) => { x.bis = p[i + 1]?.t || (x.kat && c.reise.tage[day]?.ueber ? '24:00' : null); x.min = x.bis ? minOf(x.bis) - minOf(x.t) : 0; if (x.kat && x.bis) sum[x.kat] += x.min; });
   return { p, sum, offen: last?.kat && !last.bis ? last.kat : '' };
 }
-// Was kommt als Nächstes? Passend zur letzten Zeitart
+// Was kommt als Nächstes? Standardfelder nach üblichem Ablauf, eigene Felder, sobald sie an der Zeitart etwas ändern
 function evNext(c, day) {
-  const p = tagPunkte(c, day), l = p[p.length - 1];
-  if (!l) return ['startFirma', 'startZuhause', 'startHotel', 'anKunde'];
-  if (l.e?.a === 'pause') return ['pauseEnde'];
-  return { fahrt: ['anKunde', 'anHotel', 'anFlug', 'anFirma', 'anZuhause'], reise: ['startFahrt', 'anKunde', 'anHotel', 'anZuhause'], arbeit: ['endeKunde', 'pause'], '': ['startHotel', 'startFirma', 'startZuhause', 'startFahrt'] }[l.kat];
+  const p = tagPunkte(c, day), l = p[p.length - 1], F = felder();
+  if (l?.e && evWirkung(l.e) === 'pause') { const w = F.filter(f => f.k === 'weiter'); if (w.length) return w; }
+  const ueblich = !l ? ['startFirma', 'startZuhause', 'startHotel', 'anKunde']
+    : { fahrt: ['anKunde', 'anHotel', 'anFlug', 'anFirma', 'anZuhause'], reise: ['startFahrt', 'anKunde', 'anHotel', 'anZuhause'], arbeit: ['endeKunde', 'pause'], '': ['startHotel', 'startFirma', 'startZuhause', 'startFahrt'] }[l.kat];
+  const jetzt = l?.kat || '';
+  return F.filter(f => EV[f.id]?.[1] === f.k ? ueblich.includes(f.id) : f.k !== 'weiter' && (f.k === 'pause' ? '' : f.k) !== jetzt);
 }
 
 // Adresse und Ansprechpartner (adresse/ap = Textfelder bis v0.4)
@@ -493,12 +509,12 @@ V.reise = () => {
       ${r.p.length ? `<div class="zt">${r.p.map(x => { const dauer = x.bis ? `<span class="zt-s ${x.kat || 'null'}">${x.kat ? `${KAT[x.kat]} <b>${std(x.min)}</b>` : 'zählt nicht'}</span>` : '';
         return x.e ? `<button class="zt-e" data-act="evEdit" data-d="${d}" data-id="${esc(x.e.id)}"><b>${x.t}</b><span class="grow">${esc(x.n)}</span>${dauer}<span class="pfeil">›</span></button>` : `<div class="zt-e"><b>${x.t}</b><span class="grow">Weiter vom Vortag</span>${dauer}</div>`; }).join('')}${ueber && letzte.kat ? `<div class="zt-e"><b>24:00</b><span class="grow">Geht am nächsten Tag weiter</span><button class="btn ghost" data-act="ueber" data-d="${d}">aufheben</button></div>` : ''}</div>` : ''}
       ${r.offen && d !== heute ? `<div class="lockinfo warnbox">${ICON.warn}<span class="grow">Der Tag hat noch kein Ende. Die Zeit nach ${letzte.t} zählt noch nicht.</span></div>` : ''}
-      ${ueber ? '' : vorschlag ? `<div class="field">${r.p.length ? 'Als Nächstes' : 'Womit geht der Tag los?'}<div class="chips">${next.map((a, i) => chip(a, EV[a][0], i === 0 && (r.offen || !r.p.length))).join('')}${chip('', 'Anderes …')}${r.offen ? `<button class="chip" data-act="ueber" data-d="${d}">Über Mitternacht</button>` : ''}</div></div>` : `<div class="chips">${chip('', '+ Eintrag')}</div>`}</div>`;
+      ${ueber ? '' : vorschlag ? `<div class="field">${r.p.length ? 'Als Nächstes' : 'Womit geht der Tag los?'}<div class="chips">${next.map((f, i) => chip(f.id, esc(f.n), i === 0 && (r.offen || !r.p.length))).join('')}${chip('', 'Anderes …')}${r.offen ? `<button class="chip" data-act="ueber" data-d="${d}">Über Mitternacht</button>` : ''}</div></div>` : `<div class="chips">${chip('', '+ Eintrag')}</div>`}</div>`;
   };
   const imEinsatz = ui.tab !== 'zeiten';
   return topbar(imEinsatz ? c.kunde || c.parent || 'Einsatz' : 'Zeiten · ' + (c.kunde || c.parent || 'Einsatz'), 'home') + `<main class="wrap">
     ${imEinsatz ? caseTabs(c, 'reise') : ''}
-    <div class="row"><div class="small muted grow">Nur für deinen Reisebericht, nie im Kundenbericht. Auch nach dem Abschluss änderbar.</div><button class="btn sec" data-act="tagAdd">+ Anderer Tag</button></div>
+    <div class="row"><div class="small muted grow">Nur für deinen Reisebericht, nie im Kundenbericht. Auch nach dem Abschluss änderbar.</div><button class="btn sec" data-act="felder">Felder anpassen</button><button class="btn sec" data-act="tagAdd">+ Anderer Tag</button></div>
     ${pg('reise', karte(heute) + zeigen.filter(d => d !== heute).map(karte).join(''), 'cols oben')}</main>${imEinsatz ? caseBar(c) : ''}`;
 };
 
@@ -513,6 +529,14 @@ function kundenListe() {
     return o;
   }).sort((a, b) => a.kunde.localeCompare(b.kunde, 'de'));
 }
+V.felder = () => {
+  const F = felder();
+  return topbar('Felder für Zeiten', ui.feldVon || 'settings') + `<main class="wrap">
+    <div class="row"><div class="small muted grow">Antippen zum Ändern oder Löschen. Was oben steht, wird zuerst vorgeschlagen. Schon eingetragene Zeiten bleiben, wie sie sind.</div></div>
+    <div class="voll"><div class="card stack fill">${F.length ? pg('felder', F.map((f, i) => `<div class="dev"><div class="main" data-act="feldEdit" data-id="${esc(f.id)}"><div class="sn">${esc(f.n)}</div><div class="meta">${WIRKUNG[f.k]}</div></div>
+      <button class="btn sec eck" data-act="feldMove" data-id="${esc(f.id)}" data-d="-1" aria-label="nach oben" ${i ? '' : 'disabled'}>↑</button><button class="btn sec eck" data-act="feldMove" data-id="${esc(f.id)}" data-d="1" aria-label="nach unten" ${i < F.length - 1 ? '' : 'disabled'}>↓</button></div>`).join('')) : '<div class="muted">Noch keine Felder. Leg dir unten dein erstes an.</div>'}</div></div></main>
+  <div class="bar">${settings.felder ? '<button class="btn ghost" data-act="feldStd">Standard wiederherstellen</button>' : ''}<span class="grow"></span><button class="btn pri" data-act="feldEdit">+ Feld</button></div>`;
+};
 V.kunden = () => {
   const all = kundenListe(), list = all.filter(k => hit(k.kunde, ...addrLines(k), k.land, k.kontakt?.name, k.resp?.name));
   return shell(`<div><h1>Kunden</h1><div class="small muted">Entsteht automatisch aus deinen Einsätzen.</div></div>
@@ -539,7 +563,8 @@ V.settings = () => { const cl = CHECKLIST; return shell(`<h1>Einstellungen</h1>
     <div class="card stack"><div class="lbl">Bericht</div>
       <label class="field">Dein Name (steht im Bericht)<input class="inp" data-bind="set.name" value="${esc(settings.name)}" placeholder="Vorname Nachname"></label>
       <label class="field">Firma<input class="inp" data-bind="set.firma" value="${esc(settings.firma)}" placeholder="Firmenname"></label>
-    </div></div></div>
+    </div>
+    <div class="card row"><div class="lbl grow">Felder für Zeiten</div><button class="btn sec" data-act="felder">Felder anpassen</button></div></div></div>
     <div class="muted small">ServiceNotes Version ${APP_VERSION} · Alles bleibt auf diesem Gerät.</div>`);
 };
 
@@ -549,7 +574,7 @@ function caseForm(c) {
   const t = (id, label, val, ph = '', attr = '') => `<label class="field">${label}<input class="inp" id="nc-${id}" value="${esc(val)}" placeholder="${ph}" autocomplete="off" ${attr}></label>`;
   const adr = c.adr || { str: c.adresse, plz: '', ort: '' };
   return `<div class="form"><div class="card stack">
-    <div class="grid2">${t('parent', 'Parent-Case-Nr. (Pflicht)', c.parent, 'z. B. CAS43000-2026')}
+    <div class="grid2">${t('parent', 'Parent-Case-Nr. (Pflicht)', c.parent, 'z. B. CAS43000-2026', GROSS)}
       <div class="field">Geplant für<button class="inp pick" id="nc-termin" data-act="pickTermin" data-von="${esc(c.von)}" data-bis="${esc(c.bis)}" data-woche="${esc(c.woche)}">${terminFeld(c)}</button></div></div>
     <div class="field">Einsatzart<div class="chips" id="nc-art">${Object.entries(ARTEN).map(([k, a]) => `<button class="chip ${k === (c.art || 'wk') ? 'on' : ''}" data-act="pickArt" data-k="${k}">${a.name}</button>`).join('')}</div></div></div>
   <div class="card stack"><div class="lbl">Kunde</div>
@@ -560,7 +585,7 @@ function caseForm(c) {
 }
 function readForm() {
   const v = id => $('#nc-' + id).value.trim(), t = $('#nc-termin').dataset;
-  return { art: document.querySelector('#nc-art .chip.on').dataset.k, von: t.von, bis: t.bis, woche: t.woche, parent: v('parent'), kunde: v('kunde'), land: v('land'),
+  return { art: document.querySelector('#nc-art .chip.on').dataset.k, von: t.von, bis: t.bis, woche: t.woche, parent: gross(v('parent')), kunde: v('kunde'), land: v('land'),
     adr: { str: v('str'), plz: v('plz'), ort: v('ort') }, ...Object.fromEntries(KONTAKTE.map(([k]) => [k, { name: v(k + '-name'), tel: v(k + '-tel') }])) };
 }
 // Ohne Parent-Case kein Einsatz. Ältere Einsätze ohne Nummer bleiben bearbeitbar.
@@ -838,19 +863,24 @@ function stepAns() { const c = cur(), d = curDev(); const s = stepsFor(c, d).fin
 function curStep() { const c = cur(), d = curDev(); return stepsFor(c, d).find(x => !d.ans[x.id]?.doneAt); }
 function newDevice(c, sn, typ, child) { return { id: uid(), sn, typ, fam: familyOf(c, typ), child: child || '', ans: {} }; }
 
-const evOpts = sel => Object.entries(EV).map(([k, [n]]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${n}</option>`).join('');
+const opt = (k, n, sel) => `<option value="${esc(k)}" ${k === sel ? 'selected' : ''}>${esc(n)}</option>`;
+// alt = Eintrag, dessen Feld es so nicht mehr gibt: bleibt wählbar, damit beim Ändern der Uhrzeit nichts verloren geht
+const evOpts = (sel, alt) => (alt ? opt('alt', alt, 'alt') : '') + [...felder(), { ...FREI, n: 'Anderes (eigener Text)' }].map(f => opt(f.id, f.n, alt ? '' : sel)).join('');
+const evNeu = (id, t) => { const f = feldOf(id); return { a: f.id, n: f.n, k: f.k, t }; };
+function saveFelder(F, msg) { if (F) settings.felder = F; else delete settings.felder; localStorage.setItem('sn-settings', JSON.stringify(settings)); markDirty(); render(); if (msg) toast(msg); }
 function evPush(c, day, e) { c.reise = c.reise || { tage: {} }; const t = c.reise.tage[day] = c.reise.tage[day] || { e: [] }; t.e.push({ id: uid(), ...e }); }
 // Liefert { a, t, kat?, txt? }, 'del' oder null. nurZeit: Ereignis steht schon fest
 async function evModal(titel, e, nurZeit, loeschen) {
+  const f = e.id && feldOf(e.a), alt = f && e.a !== 'frei' && (f.n !== evName(e) || f.k !== evWirkung(e)) ? evName(e) : '';
   const r = await modal(`<h2>${titel}</h2>
-    ${nurZeit ? '' : `<label class="field">Was<select class="inp" name="a">${evOpts(e.a)}</select></label>`}
+    ${nurZeit ? '' : `<label class="field">Was<select class="inp" name="a">${evOpts(e.a, alt)}</select></label>`}
     <label class="field">Uhrzeit<input class="inp" type="time" name="t" value="${esc(e.t)}"></label>
     ${nurZeit ? '' : `<label class="field">Zeit danach zählt als<select class="inp" name="kat"><option value="auto">Automatisch (passend zum Eintrag)</option>${[...Object.entries(KAT), ['', 'Zählt nicht']].map(([k, n]) => `<option value="${k}" ${e.kat === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
     <label class="field">Eigener Text (nur bei „Anderes“)<input class="inp" name="txt" value="${esc(e.txt)}" placeholder="z. B. Ankunft Werkstatt"></label>`}
     <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok" data-req="t">Übernehmen</button></div>
     ${loeschen ? '<button class="btn ghost bad-l" data-m="del">Eintrag löschen</button>' : ''}`);
   if (!r || r.action === 'del') return r && 'del';
-  const a = r.a || e.a, out = { a, t: r.t.slice(0, 5) };
+  const a = r.a || e.a, t = r.t.slice(0, 5), out = a === 'alt' ? { a: e.a, n: evName(e), k: evWirkung(e), t } : evNeu(a, t);
   if (r.kat !== undefined && r.kat !== 'auto') out.kat = r.kat;
   if (a === 'frei' && r.txt?.trim()) out.txt = r.txt.trim();
   return out;
@@ -905,10 +935,30 @@ const ACT = {
     await save(c, true); go('case'); toast('Gespeichert');
   },
   openZeiten(ds) { ui.caseId = ds.id; go('reise'); },
+  felder() { ui.feldVon = ui.view; go('felder'); },
+  async feldEdit(ds) {
+    const F = clone(felder()), f = F.find(x => x.id === ds.id);
+    const r = await modal(`<h2>${f ? 'Feld ändern' : 'Neues Feld'}</h2>
+      <label class="field">Name (Pflicht)<input class="inp" name="n" maxlength="40" value="${esc(f?.n)}" placeholder="z. B. Ankunft Werkstatt" autocomplete="off"></label>
+      <label class="field">Zeit danach zählt als<select class="inp" name="k">${Object.entries(WIRKUNG).map(([k, n]) => opt(k, n, f ? f.k : 'fahrt')).join('')}</select></label>
+      <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok" data-req="n">${f ? 'Speichern' : 'Anlegen'}</button></div>
+      ${f ? '<button class="btn ghost bad-l" data-m="del">Feld löschen</button>' : ''}`);
+    if (!r) return; const n = r.n.trim();
+    if (r.action === 'del') return saveFelder(F.filter(x => x !== f), `„${f.n}“ gelöscht`);
+    if (F.some(x => x !== f && x.n.toLowerCase() === n.toLowerCase())) { toast('Ein Feld mit diesem Namen gibt es schon'); return; }
+    if (f) Object.assign(f, { n, k: r.k }); else F.push({ id: 'f' + uid(), n, k: r.k });
+    saveFelder(F, f ? 'Gespeichert' : `„${n}“ angelegt`);
+  },
+  feldMove(ds) { const F = clone(felder()), i = F.findIndex(f => f.id === ds.id), j = i + +ds.d; if (i < 0 || !F[j]) return; [F[i], F[j]] = [F[j], F[i]]; saveFelder(F); },
+  async feldStd() {
+    const r = await modal(`<h2>Standard wiederherstellen?</h2><div>Deine eigenen Felder und Änderungen gehen verloren. Schon eingetragene Zeiten bleiben, wie sie sind.</div>
+      <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok">Wiederherstellen</button></div>`);
+    if (r) saveFelder(null, 'Standard wiederhergestellt');
+  },
   async evAdd(ds) {
     // Heute: ein Tipp stempelt sofort. Andere Tage und „Anderes“: Uhrzeit abfragen.
-    if (ds.a && ds.d === today()) { evPush(cur(), ds.d, { a: ds.a, t: fmtT(Date.now()) }); saveReise(); render(); return; }
-    const r = await evModal(`${ds.a ? EV[ds.a][0] : 'Eintrag'} · ${wtag(ds.d)} ${dm(ds.d)}`, { a: ds.a || 'startFahrt', t: ds.d === today() ? fmtT(Date.now()) : '' }, !!ds.a);
+    if (ds.a && ds.d === today()) { evPush(cur(), ds.d, evNeu(ds.a, fmtT(Date.now()))); saveReise(); render(); return; }
+    const r = await evModal(`${ds.a ? esc(feldOf(ds.a).n) : 'Eintrag'} · ${wtag(ds.d)} ${dm(ds.d)}`, { a: ds.a || 'frei', t: ds.d === today() ? fmtT(Date.now()) : '' }, !!ds.a);
     if (r) { evPush(cur(), ds.d, r); saveReise(); render(); }
   },
   async evEdit(ds) {
@@ -925,27 +975,27 @@ const ACT = {
   },
   async tagAdd() {
     const r = await modal(`<h2>Anderer Tag</h2><label class="field">Datum<input class="inp" type="date" name="d" value="${addDays(today(), -1)}"></label>
-      <label class="field">Erster Eintrag<select class="inp" name="a">${evOpts('startFirma')}</select></label><label class="field">Uhrzeit<input class="inp" type="time" name="t"></label>
+      <label class="field">Erster Eintrag<select class="inp" name="a">${evOpts(felder()[0]?.id || 'frei')}</select></label><label class="field">Uhrzeit<input class="inp" type="time" name="t"></label>
       <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok" data-req="d,t">Hinzufügen</button></div>`);
-    if (r) { evPush(cur(), r.d, { a: r.a, t: r.t.slice(0, 5) }); saveReise(); render(); }
+    if (r) { evPush(cur(), r.d, evNeu(r.a, r.t.slice(0, 5))); saveReise(); render(); }
   },
   pickCase(ds) { document.querySelectorAll('#nd-case .chip').forEach(b => b.classList.toggle('on', b.dataset.k === ds.k)); $('#nd-child').hidden = ds.k === 'parent'; },
   async addDev() {
     const c = cur();
     const known = [...new Set([...c.devices.map(d => d.typ), ...(c.checklist.families || []).map(f => f.match?.[0])].filter(Boolean))];
     // Zu einem Case gehört genau ein Gerät: Die Frage kommt, solange der Parent-Case noch keins hat
-    const frei = !!c.parent && !c.devices.some(d => d.child === c.parent);
+    const frei = !!c.parent && !c.devices.some(d => gross(d.child) === gross(c.parent));
     const r = await modal(`<h2>Gerät hinzufügen</h2>
-      <label class="field">Gerätetyp<input class="inp" name="typ" list="typen" placeholder="z. B. SPARK 6030 HF"><datalist id="typen">${known.map(t => `<option value="${esc(t)}">`).join('')}</datalist></label>
-      <label class="field">Seriennummer (Pflicht)<input class="inp" name="sn" placeholder="z. B. SN-2168-0094 oder 7533/1845-0611"></label>
+      <label class="field">Gerätetyp<input class="inp" ${GROSS} name="typ" list="typen" placeholder="z. B. SPARK 6030 HF"><datalist id="typen">${known.map(t => `<option value="${esc(t)}">`).join('')}</datalist></label>
+      <label class="field">Seriennummer (Pflicht)<input class="inp" ${GROSS} name="sn" placeholder="z. B. SN-2168-0094 oder 7533/1845-0611"></label>
       ${frei ? `<div class="field">Mit Parent-Case ${esc(c.parent)} verknüpfen?<div class="chips" id="nd-case"><button class="chip on" data-act="pickCase" data-k="parent">Ja, verknüpfen</button><button class="chip" data-act="pickCase" data-k="child">Nein</button></div></div>` : ''}
-      <label class="field" id="nd-child" ${frei ? 'hidden' : ''}>Child-Case (optional)<input class="inp" name="child"></label>
+      <label class="field" id="nd-child" ${frei ? 'hidden' : ''}>Child-Case (optional)<input class="inp" ${GROSS} name="child"></label>
       <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok" data-req="sn">Hinzufügen</button></div>`);
-    if (!r) return; const child = frei && $('#nd-case .on').dataset.k === 'parent' ? c.parent : r.child.trim();
-    const sn = r.sn.trim().toUpperCase().startsWith('SN') ? r.sn.trim().toUpperCase() : r.sn.trim();
+    if (!r) return; const child = frei && $('#nd-case .on').dataset.k === 'parent' ? c.parent : gross(r.child);
+    const sn = gross(r.sn);
     if (!SN_RE.test(sn) && !confirm(`„${sn}“ passt zu keinem bekannten Seriennummer-Format (SN-2042-0091 oder 13053/580-0211). Trotzdem übernehmen?`)) return;
-    if (c.devices.some(d => d.sn === sn)) { toast('Seriennummer gibt es schon'); return; }
-    c.devices.push(newDevice(c, sn, r.typ.trim(), child)); save(); render();
+    if (c.devices.some(d => gross(d.sn) === sn)) { toast('Seriennummer gibt es schon'); return; }
+    c.devices.push(newDevice(c, sn, gross(r.typ), child)); save(); render();
   },
   filter(ds) { ui.filter = ds.f; render(); },
   group(ds) { ui.group = ds.g; render(); },
