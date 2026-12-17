@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.4.0';
+const APP_VERSION = '0.4.1';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -16,10 +16,11 @@ const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString
 const digits = s => String(s || '').replace(/\D/g, '');
 const clone = o => JSON.parse(JSON.stringify(o));
 const ICON = {
+  gear: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></svg>',
   check: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>',
   lock: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
   cam: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
-  search: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#1D4ED8" stroke-width="2.2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>',
+  search: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#111111" stroke-width="2.2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>',
   warn: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 3l10 18H2z"/><path d="M12 10v5"/><path d="M12 18v.5"/></svg>',
   copy: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>'
 };
@@ -339,7 +340,7 @@ function ctxObj(ctx) {
 }
 
 /* ------------------------------------------------------------ Views */
-const topbar = (title, back) => `<header class="top">${back ? `<button class="back" data-act="go" data-view="${back}">‹ Zurück</button>` : ''}<div class="title">${esc(title)}</div><div class="net ${navigator.onLine ? 'on' : ''}"><i></i>${navigator.onLine ? 'Online' : 'Offline'} · lokal gespeichert</div></header>`;
+const topbar = (title, back, extra = '') => `<header class="top">${back ? `<button class="back" data-act="go" data-view="${back}">‹ Zurück</button>` : ''}<div class="title">${esc(title)}</div><div class="net ${navigator.onLine ? 'on' : ''}"><i></i>${navigator.onLine ? 'Online' : 'Offline'} · lokal gespeichert</div>${extra}</header>`;
 const V = {};
 
 V.home = () => {
@@ -347,25 +348,29 @@ V.home = () => {
     if (c.v !== 2) return `<div class="card case"><div class="main"><b>${esc(c.kunde)}</b><div class="small muted">Testeinsatz aus Version 0.1 – nicht mehr bearbeitbar</div></div><button class="btn sec small" data-act="delOld" data-id="${c.id}">Löschen</button></div>`;
     const st = c.closed?.at ? '<span class="badge b-ok">Abgeschlossen</span>' : '<span class="badge b-run">In Arbeit</span>';
     const done = c.devices.filter(d => devDone(c, d)).length;
-    return `<div class="card case" data-act="open" data-id="${c.id}"><div class="main"><b>${esc(c.kunde)}</b><div class="small muted">${esc(c.parent || 'ohne Parent-Case')} · ${ARTEN[c.art].name} · ${fmtD(c.createdAt)} · ${done}/${c.devices.length} Geräte</div></div>${st}</div>`;
+    return `<div class="card case" data-act="open" data-id="${c.id}"><div class="main"><b>${esc(c.kunde || 'Kunde noch offen')}</b><div class="small muted">${esc(c.parent || 'ohne Parent-Case')} · ${ARTEN[c.art].name} · ${fmtD(c.createdAt)} · ${done}/${c.devices.length} Geräte</div></div>${st}</div>`;
   }).join('');
   const cl = CHECKLIST;
-  return topbar('ServiceNotes') + `<main class="wrap">
-    <div><h1>Einsätze</h1><div class="muted small">Alles bleibt auf diesem Gerät. Version ${APP_VERSION}</div></div>
-    ${cl.demo ? `<div class="lockinfo" style="background:var(--warnbg);color:var(--warnfg)">${ICON.warn}<span>Es ist nur die <b>Demo-Checkliste</b> aktiv. Importiere unten deine Checklisten-Datei.</span></div>` : ''}
+  return topbar('ServiceNotes', null, `<button class="back" data-act="go" data-view="settings">${ICON.gear} Einstellungen</button>`) + `<main class="wrap">
+    <h1>Einsätze</h1>
+    ${cl.demo ? `<div class="lockinfo" style="background:var(--warnbg);color:var(--warnfg)">${ICON.warn}<span>Es ist nur die <b>Demo-Checkliste</b> aktiv. Importiere deine Checklisten-Datei in den Einstellungen.</span></div><button class="btn sec" data-act="go" data-view="settings">Zu den Einstellungen</button>` : ''}
     ${bkBanner()}
     <button class="btn pri big" data-act="go" data-view="newcase">+ Neuer Einsatz</button>
-    ${list || '<div class="card muted">Noch keine Einsätze.</div>'}
+    ${list || '<div class="card muted">Noch keine Einsätze.</div>'}</main>`;
+};
+
+V.settings = () => { const cl = CHECKLIST; return topbar('Einstellungen', 'home') + `<main class="wrap">
     ${bkCard()}
     <div class="card stack"><div class="lbl">Checklisten</div>
       <div class="small"><b>${esc(cl.name)}</b>${cl.demo ? '' : ` · Stand ${esc(cl.version)} · ${(cl.families || []).length} Gerätefamilien`}</div>
       ${cl.importedAt ? `<div class="small muted">Importiert am ${fmtDT(cl.importedAt)}. Liegt nur auf diesem Gerät.</div>` : ''}
       <label class="btn sec">Checklisten-Datei importieren (.json)<input type="file" accept=".json,application/json" data-checklist hidden></label>
     </div>
-    <div class="card stack"><div class="lbl">Einstellungen</div>
+    <div class="card stack"><div class="lbl">Bericht</div>
       <label class="field">Dein Name (steht im Bericht)<input class="inp" data-bind="set.name" value="${esc(settings.name)}" placeholder="Vorname Nachname"></label>
       <label class="field">Firma<input class="inp" data-bind="set.firma" value="${esc(settings.firma)}" placeholder="Firmenname"></label>
-    </div></main>`;
+    </div>
+    <div class="muted small">ServiceNotes Version ${APP_VERSION} · Alles bleibt auf diesem Gerät.</div></main>`;
 };
 
 V.newcase = () => topbar('Neuer Einsatz', 'home') + `<main class="wrap">
@@ -418,7 +423,7 @@ V.case = () => {
     const head = (byLine || c.art === 'wk') ? `<div class="lbl" style="margin:12px 0 2px">${esc(name)} · ${all.filter(d => devDone(c, d)).length} / ${all.length} erledigt</div>` : '';
     return head + groups[k].map(d => {
       const s = devStatus(c, d); const sel = ui.selected.has(d.id);
-      return `<div class="dev">${ui.selecting ? `<button class="cb ${sel ? 'on' : ''}" data-act="sel" data-id="${d.id}" aria-label="auswählen">${sel ? '<span style="color:#fff">' + ICON.check + '</span>' : ''}</button>` : ''}
+      return `<div class="dev">${ui.selecting ? `<button class="cb ${sel ? 'on' : ''}" data-act="sel" data-id="${d.id}" aria-label="auswählen">${sel ? '<span style="color:#111">' + ICON.check + '</span>' : ''}</button>` : ''}
         <div class="main" data-act="openDev" data-id="${d.id}"><div class="sn">${esc(d.sn)}</div><div class="meta">${esc(d.typ || 'ohne Typ')}${d.linie && !byLine ? ' · ' + esc(d.linie) : ''}${d.child ? ' · ' + esc(d.child) : ''}${d.bulk ? ' · Sammel-Abschluss' : ''}</div></div>${badge(s)}</div>`;
     }).join('');
   }).join('');
@@ -476,7 +481,7 @@ function partsBody(step, a) {
 function stepBody(c, d, step, idx, a) {
   const isCheck = step.type === 'check';
   let h = `<div class="row"><span class="dot now">${idx + 1}</span><h2 class="grow">${esc(step.q)}</h2>${step.critical ? '<span class="badge b-run">entscheidet Bestanden</span>' : ''}</div>`;
-  if (step.hint) h += `<div class="small muted" style="background:#F4F6F8;border-radius:10px;padding:8px 12px"><b>Hinweis (intern, nicht im Bericht):</b> ${esc(step.hint)}</div>`;
+  if (step.hint) h += `<div class="small muted" style="background:#F4F4F4;border-radius:10px;padding:8px 12px"><b>Hinweis (intern, nicht im Bericht):</b> ${esc(step.hint)}</div>`;
   if (step.type === 'parts') { h += partsBody(step, a); const miss = stepMissing(step, a);
     return h + `<div class="row" style="border-top:1px solid var(--line);padding-top:12px"><div class="missing grow ${miss.length ? '' : 'okk'}">${miss.length ? miss.map(x => `<span>${ICON.warn} ${esc(x)}</span>`).join('') : `<span>${ICON.check} Vollständig</span>`}</div>
     <button class="btn ${miss.length ? '' : 'ok'}" ${miss.length ? 'disabled' : ''} data-act="doneStep">${miss.length ? ICON.lock : ICON.check} Schritt abschließen</button></div>`; }
@@ -610,7 +615,7 @@ V.done = () => {
 
 /* ------------------------------------------------------------ Render */
 function render() {
-  if (!['home', 'newcase'].includes(ui.view) && (!cur() || cur().v !== 2)) ui.view = 'home';
+  if (!['home', 'newcase', 'settings'].includes(ui.view) && (!cur() || cur().v !== 2)) ui.view = 'home';
   if (ui.view === 'device' && !curDev()) ui.view = 'case';
   $('#app').innerHTML = V[ui.view]();
 }
