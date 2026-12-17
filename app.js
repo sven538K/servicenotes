@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.6.0';
+const APP_VERSION = '0.6.1';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -37,6 +37,7 @@ const ICON = {
   people: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-4 2.5-6 6-6s6 2 6 6M16 5a3.5 3.5 0 0 1 0 6.5M17.5 14.5c2.3.9 3.5 2.7 3.5 5.5"/></svg>',
   gear: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></svg>',
   check: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>',
+  trash: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg>',
   lock: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
   cam: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
   search: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#111111" stroke-width="2.2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>',
@@ -280,7 +281,6 @@ const tv = t => t ? (t.korr ?? t.t) : null;
 const startOf = c => c.startedAt || tv(c.times?.ankunft) || tv(c.times?.beginn) || null;
 const hasReise = c => Object.values(c.reise?.tage || {}).some(t => t.e.length);
 const phase = c => c.closed?.at ? 'done' : startOf(c) || hasReise(c) ? 'run' : 'plan';
-const unlocked = c => !!startOf(c) && zustandOk(c.zustand.vorher);
 /* Reisezeiten: nur für Svens Reisebericht, nie im Kundenbericht.
    c.reise.tage['JJJJ-MM-TT'] = { e: [{ id, a: Ereignis, t: 'HH:MM', kat?: abweichende Zeitart, txt? }], ueber?: true }
    Jedes Ereignis bestimmt, als was die Zeit DANACH zählt, bis zum nächsten Ereignis. */
@@ -329,18 +329,25 @@ const kontaktOf = (c, k) => c[k] || (k === 'kontakt' && c.ap ? { name: c.ap, tel
 const kontaktHtml = c => KONTAKTE.map(([k, l]) => [l, kontaktOf(c, k)]).filter(([, x]) => x.name || x.tel).map(([l, x]) => `<div class="row"><div class="grow"><div class="small muted">${l}</div><b>${esc(x.name || '–')}</b></div>${x.tel ? `<a class="btn sec" href="tel:${esc(x.tel.replace(/[^\d+]/g, ''))}">${esc(x.tel)}</a>` : ''}</div>`).join('');
 const ivKey = (kunde, art) => (kunde || '').toLowerCase() + (art === 'w' ? '|wartung' : '');   // Wartung hat eigene Intervalle
 function loadIntervals(kunde, art) { let all = {}; try { all = JSON.parse(localStorage.getItem('sn-intervals') || '{}'); } catch { } return clone(all[ivKey(kunde, art)] || { def: CHECKLIST.interval || 12, byFam: {} }); }
-function saveIntervals(c) { if (!c.kunde) return; let all = {}; try { all = JSON.parse(localStorage.getItem('sn-intervals') || '{}'); } catch { } all[ivKey(c.kunde, c.art)] = c.intervals; localStorage.setItem('sn-intervals', JSON.stringify(all)); }
+// Merkt sich pro Kunde nur das geänderte Gerät, damit parallele Einsätze sich nichts überschreiben
+function saveIntervals(c, d) {
+  if (!c.kunde) return; let all = {}; try { all = JSON.parse(localStorage.getItem('sn-intervals') || '{}'); } catch { }
+  const k = ivKey(c.kunde, c.art), alt = all[k] || c.intervals; all[k] = { ...alt, bySn: { ...alt.bySn, [d.sn]: d.interval } }; localStorage.setItem('sn-intervals', JSON.stringify(all));
+}
 const famInterval = (c, fam) => c.intervals?.byFam?.[fam] ?? c.intervals?.def ?? 12;
-const intervalFor = (c, d) => d.interval ?? famInterval(c, d.fam);
+const intervalFor = (c, d) => d.interval ?? c.intervals?.bySn?.[d.sn] ?? famInterval(c, d.fam);
 const lastDone = d => Math.max(0, ...Object.values(d.ans).map(a => a.doneAt || 0));
 function nextDue(c, d) { const b = new Date(lastDone(d) || startOf(c) || Date.now()); b.setDate(1); b.setMonth(b.getMonth() + intervalFor(c, d)); return `${pad(b.getMonth() + 1)}/${b.getFullYear()}`; }
 const IV_OPTS = [1, 3, 6, 12, 18, 24, 36];
-const ivSelect = (key, val, locked, inherit) => `<select class="inp auto" data-iv="${key}" ${locked ? 'disabled' : ''}>${inherit ? `<option value="" ${val == null ? 'selected' : ''}>${inherit}</option>` : ''}${IV_OPTS.map(m => `<option value="${m}" ${val === m ? 'selected' : ''}>${m} Monat${m === 1 ? '' : 'e'}</option>`).join('')}</select>`;
+const ivSelect = (val, locked) => `<select class="inp auto" data-iv ${locked ? 'disabled' : ''}>${[...new Set([...IV_OPTS, val])].sort((a, b) => a - b).map(m => `<option value="${m}" ${val === m ? 'selected' : ''}>${m} Monat${m === 1 ? '' : 'e'}</option>`).join('')}</select>`;
 const zustandOk = z => (z?.photos || []).length > 0 || (z?.noPhoto?.on && (z.noPhoto.reason || '').trim());
+// Übersichtsfotos vom Kundenzustand sind freiwillig (Ist-Zustand steht bei jedem Gerät). Nur wer vorher fotografiert hat, braucht auch das Gegenstück.
+const nachherPflicht = c => (c.zustand.vorher.photos || []).length > 0;
+const nachherOk = c => !nachherPflicht(c) || zustandOk(c.zustand.nachher);
 function stage(c) {
   if (c.closed?.at) return 4;
   if (c.ue?.doneAt) return 3;
-  if (c.devices.length && c.devices.every(d => devDone(c, d)) && zustandOk(c.zustand.nachher)) return 2;
+  if (c.devices.length && c.devices.every(d => devDone(c, d)) && nachherOk(c)) return 2;
   return 1;
 }
 function ueMissing(u) {
@@ -394,7 +401,7 @@ function photoGrid(list, need, ctx, locked, key) {
     const missing = Math.max(0, need - (list || []).length);
     for (let i = 0; i < Math.max(missing, 1); i++) {
       const req = i < missing;
-      items.push(`<label class="slot ${req ? 'req' : ''}">${ICON.cam}${req ? 'Pflichtfoto' : 'weiteres Foto'}<input type="file" accept="image/*" capture="environment" data-photo="${ctx}"></label>`);
+      items.push(`<label class="slot ${req ? 'req' : ''}">${ICON.cam}${req ? 'Pflichtfoto' : (list || []).length ? 'weiteres Foto' : 'Foto aufnehmen'}<input type="file" accept="image/*" capture="environment" data-photo="${ctx}"></label>`);
     }
   }
   return key ? pg(key, items.join(''), 'photos') : `<div class="photos">${items.join('')}</div>`;
@@ -435,7 +442,7 @@ function caseCard(c) {
   const ph = phase(c), n = c.devices.length, done = c.devices.filter(d => devDone(c, d)).length;
   const st = ph === 'done' ? `<span class="small muted">${fmtD(c.closed.at)}</span>` : ph === 'run' ? '<span class="badge b-run">In Arbeit</span>' : '<span class="badge b-open">Geplant</span>';
   const info = [ortOf(c), ARTEN[c.art].name, ph === 'run' && n ? `${done}/${n} Geräte` : n ? nOf(n, 'Gerät', 'Geräte') : '', ph === 'plan' && c.von ? terminTxt(c) : ''].filter(Boolean).map(esc).join(' · ');
-  return `<div class="card case" data-act="open" data-id="${c.id}"><div class="main"><b>${esc(c.kunde || 'Kunde noch offen')}</b><div class="small muted">${info}</div><div class="small muted">${esc(c.parent || 'ohne Parent-Case')}</div></div>${st}</div>`;
+  return `<div class="card case" data-act="open" ${ph === 'done' ? '' : 'data-hold="delCase"'} data-id="${c.id}"><div class="main"><b>${esc(c.kunde || 'Kunde noch offen')}</b><div class="small muted">${info}</div><div class="small muted">${esc(c.parent || 'ohne Parent-Case')}</div></div>${st}</div>`;
 }
 const secHead = (t, cls = '') => `<h2 class="sechead ${cls}">${t}</h2>`;
 
@@ -450,7 +457,7 @@ V.home = () => {
     ${CHECKLIST.demo ? `<div class="lockinfo warnbox">${ICON.warn}<span>Es ist nur die <b>Demo-Checkliste</b> aktiv. Importiere deine Checklisten-Datei in den Einstellungen.</span></div>` : ''}
     ${bkBanner()}
     ${run.length || plan.length || old.length ? pg('home', (run.length ? secHead('In Bearbeitung') + run.map(caseCard).join('') : '')
-      + [...groups].map(([k, l]) => secHead(esc(k), k.startsWith('Termin') ? 'late' : '') + l.map(caseCard).join('')).join('') + old.map(caseCard).join(''), 'cols')
+      + [...groups].map(([k, l]) => secHead(esc(k), k.startsWith('Termin') ? 'late' : '') + l.map(caseCard).join('')).join('') + old.map(caseCard).join('') + (run.length || plan.length ? '<div class="small muted tipp">Zum Löschen lange auf einen Einsatz drücken.</div>' : ''), 'cols')
     : `<div class="card muted">${cases.length ? 'Gerade steht nichts an.' : 'Noch keine Einsätze.'} Leg deinen nächsten Einsatz ruhig schon mit Termin an.</div>`}`);
 };
 
@@ -559,15 +566,15 @@ V.edit = () => topbar('Einsatz bearbeiten', 'case') + `<main class="wrap">${case
   <div class="bar"><span class="grow"></span><button class="btn pri" data-act="saveCase">Änderungen speichern</button></div>`;
 
 function zustandCard(c, which, key) {
-  const z = c.zustand[which]; const ok = zustandOk(z); const locked = !!c.closed?.at, ohne = !!z.noPhoto?.on;
+  const z = c.zustand[which]; const ok = zustandOk(z); const locked = !!c.closed?.at, ohne = !!z.noPhoto?.on, pflicht = which === 'nachher' && nachherPflicht(c);
   const title = which === 'vorher' ? 'Kundenzustand vorher' : 'Kundenzustand nachher';
-  const sub = which === 'vorher' ? 'Verkabelung, Einstellungen, Produkt – so wie du es vorgefunden hast. Pro Linie reicht ein Foto.' : 'Derselbe Blick: alles wieder so wie vorgefunden.';
-  return `<div class="card stack ${ok ? '' : 'need'}"><div class="row"><h2 class="grow">${title}</h2>${ok ? `<span class="badge b-ok">✓ erledigt</span>` : '<span class="badge b-def">Pflicht</span>'}</div>
-    <div class="small muted">${sub}</div>${ohne && !(z.photos || []).length ? '' : photoGrid(z.photos, ohne ? 0 : 1, which, locked, key)}${!locked && (!(z.photos || []).length || ohne) ? noPhotoBox(z.noPhoto, which) : ''}</div>`;
+  const sub = which === 'vorher' ? 'Verkabelung, Einstellungen, Produkt – so wie du es vorgefunden hast. Praktisch als Überblick, zum Beispiel ein Foto pro Linie.' : 'Derselbe Blick: alles wieder so wie vorgefunden.';
+  return `<div class="card stack ${ok || !pflicht ? '' : 'need'}"><div class="row"><h2 class="grow">${title}</h2>${ok ? `<span class="badge b-ok">✓ erledigt</span>` : pflicht ? '<span class="badge b-def">Pflicht</span>' : '<span class="badge b-open">Freiwillig</span>'}</div>
+    <div class="small muted">${sub}</div>${ohne && !(z.photos || []).length ? '' : photoGrid(z.photos, ohne || !pflicht ? 0 : 1, which, locked, key)}${!locked && (pflicht || ohne) && (!(z.photos || []).length || ohne) ? noPhotoBox(z.noPhoto, which) : ''}</div>`;
 }
 
 const alleFertig = c => c.devices.length > 0 && c.devices.every(d => devDone(c, d));
-const caseTabs = (c, on) => `<nav class="tabs">${[['dev', `Geräte ${c.devices.filter(d => devDone(c, d)).length}/${c.devices.length}`], ['reise', 'Zeiten'], ['fotos', 'Fotos'], ['info', 'Infos'], ['iv', 'Intervalle']]
+const caseTabs = (c, on) => `<nav class="tabs">${[['dev', `Geräte ${c.devices.filter(d => devDone(c, d)).length}/${c.devices.length}`], ['reise', 'Zeiten'], ['fotos', 'Fotos'], ['info', 'Infos']]
   .map(([k, n]) => `<button class="${k === on ? 'on' : ''}" ${k === 'reise' ? 'data-act="go" data-view="reise"' : `data-act="ctab" data-k="${k}"`}>${n}</button>`).join('')}</nav>`;
 const CT = {};
 CT.dev = c => {
@@ -592,9 +599,8 @@ CT.dev = c => {
     }).join('');
   }).join('');
   // Was gerade dran ist, steht vor (hochkant) bzw. neben (quer) der Geräteliste
-  const jetzt = locked ? '' : !startOf(c) ? `<div class="card stack"><h2>Los geht's</h2><div class="small muted">Danach fotografierst du den Kundenzustand, dann sind die Checklisten frei. Die Geräteliste kannst du jetzt schon laden.</div><button class="btn pri" data-act="startCase">Beim Kunden angekommen</button></div>`
-    : !(c.zustand.vorher.photos || []).length && (!zustandOk(c.zustand.vorher) || ui.keep === 'vorher') ? zustandCard(c, 'vorher')
-    : alleFertig(c) && !zustandOk(c.zustand.nachher) ? zustandCard(c, 'nachher') : '';
+  const jetzt = locked ? '' : !startOf(c) ? `<div class="card stack"><h2>Los geht's</h2><div class="small muted">Ein Tipp, und du kannst mit dem ersten Gerät anfangen. Die Geräteliste kannst du jetzt schon laden.</div><button class="btn pri" data-act="startCase">Beim Kunden angekommen</button></div>`
+    : alleFertig(c) && !nachherOk(c) ? zustandCard(c, 'nachher') : '';
   return `<div class="${jetzt ? 'neben' : 'voll'}">${jetzt}<div class="card stack ${n ? 'fill' : ''}">${n === 0 ? `<h2>Noch keine Geräte</h2><div class="muted small">${mitFam(c) ? 'Lade die Geräteliste aus CE (Excel, unbearbeitet) oder füg Geräte einzeln hinzu.' : 'Füg das Gerät mit „+ Gerät“ hinzu.'}</div>
       ${locked ? '' : `<div class="grid2"><button class="btn sec" data-act="addDev">+ Gerät</button><label class="btn pri">CE-Liste laden (Excel)<input type="file" accept=".xlsx,.csv,text/csv" data-import hidden></label></div>`}` : `
       <div class="filter"><div class="row"><div class="search grow">${ICON.search}<input inputmode="numeric" placeholder="Seriennummer, z. B. 0091" data-bind="search" value="${esc(ui.search)}"></div>${locked ? '' : '<button class="btn sec" data-act="addDev">+ Gerät</button>'}</div>
@@ -605,16 +611,12 @@ CT.dev = c => {
 CT.fotos = c => `<div class="haelften">${zustandCard(c, 'vorher', 'ph-vorher')}${alleFertig(c) || zustandOk(c.zustand.nachher) ? zustandCard(c, 'nachher', 'ph-nachher') : `<div class="card stack"><h2>Kundenzustand nachher</h2><div class="lockinfo">${ICON.lock}<span>Kommt, sobald alle Geräte erledigt sind.</span></div></div>`}</div>`;
 CT.info = c => `<div class="two"><div class="card stack"><div class="row"><h2 class="grow">${esc(c.kunde || 'Kunde noch offen')}</h2>${c.closed?.at ? '' : '<button class="btn sec" data-act="go" data-view="edit">Bearbeiten</button>'}</div>
     <dl class="daten">${[['Adresse', [...addrLines(c), c.land].filter(Boolean).join(', ')], ['Einsatzart', ARTEN[c.art].name], ['Parent-Case', c.parent], ['Geplant für', terminTxt(c)]].map(([l, v]) => `<div><dt>${l}</dt><dd>${esc(v || '–')}</dd></div>`).join('')}</dl></div>
-  <div class="card stack"><h2>Ansprechpartner</h2>${kontaktHtml(c) || '<div class="small muted">Noch niemand eingetragen.</div>'}</div></div>
-  ${c.closed?.at ? '' : '<button class="btn ghost bad-l" data-act="delCase">Einsatz löschen</button>'}`;
-CT.iv = c => { const locked = !!c.closed?.at, fams = mitFam(c) ? [...new Set(c.devices.map(d => d.fam))] : [];
-  return `<div class="card stack fill"><div><h2>${ARTEN[c.art].next}</h2><div class="small muted">Steht bei jedem Gerät im Bericht. Wird für ${esc(c.kunde || 'diesen Kunden')} gemerkt.</div></div>
-    ${pg('iv', `<div class="row"><b class="grow">Standard</b>${ivSelect('def', c.intervals?.def ?? 12, locked)}</div>` + fams.map(f => `<div class="row"><span class="grow">${esc(famObj(c, f)?.name || f)}</span>${ivSelect('fam:' + f, c.intervals?.byFam?.[f], locked, 'wie Standard')}</div>`).join(''), 'cols')}</div>`; };
+  <div class="card stack"><h2>Ansprechpartner</h2>${kontaktHtml(c) || '<div class="small muted">Noch niemand eingetragen.</div>'}</div></div>`;
 
 const caseBar = c => {
   const sg = stage(c), n = c.devices.length, done = c.devices.filter(d => devDone(c, d)).length, sel = ui.selected.size;
   const hint = !n ? 'Noch keine Geräte' : done < n ? `Noch ${n - done} Gerät${n - done === 1 ? '' : 'e'} offen` : 'Noch: Kundenzustand nachher';
-  const bar = ui.selecting && ui.ctab === 'dev' && ui.view === 'case' ? `<b class="hint">${sel} ausgewählt</b><button class="btn sec" data-act="bulkLinie" ${sel ? '' : 'disabled'}>Linie zuweisen</button><button class="btn ok" data-act="bulk" ${sel ? '' : 'disabled'}>Alles OK</button><button class="btn sec" data-act="selMode">Fertig</button>`
+  const bar = ui.selecting && ui.ctab === 'dev' && ui.view === 'case' ? `<b class="hint">${sel} ausgewählt</b><button class="btn sec" data-act="bulkLinie" ${sel ? '' : 'disabled'}>Linie zuweisen</button><button class="btn ok" data-act="bulk" ${sel ? '' : 'disabled'}>Alles OK</button><button class="btn sec bad-l" data-act="delDevs" ${sel ? '' : 'disabled'}>Löschen</button><button class="btn sec" data-act="selMode">Fertig</button>`
     : c.closed?.at ? `<span class="hint ok">${ICON.check} Abgeschlossen am ${fmtD(c.closed.at)}</span><button class="btn pri" data-act="go" data-view="done">${ARTEN[c.art].flow ? 'Bericht &amp; CE-Übertragung' : 'Bericht'}</button>`
     : sg === 1 ? `<span class="hint bad">${ICON.warn} ${hint}</span><button class="btn" disabled>${ICON.lock} Übergabe-Check</button>`
     : `<span class="hint ok">${ICON.check} ${sg === 2 ? 'Alle Geräte erledigt' : 'Übergabe erledigt'}</span>${sg === 3 ? '<button class="btn sec" data-act="goUe">Übergabe-Check</button>' : ''}<button class="btn pri" data-act="${sg === 2 ? 'goUe' : 'goSign'}">${sg === 2 ? 'Zum Übergabe-Check' : 'Zum Abschluss'}</button>`;
@@ -693,13 +695,13 @@ V.device = () => {
     bar = devDone(c, d) ? `<div class="hint row">${badge(devStatus(c, d))}<span class="small muted">${flowOf(c, d) ? `Flow in CE: <b>${esc(flowOf(c, d))}</b>` : ''}</span></div><button class="btn sec" data-act="go" data-view="case">Zur Geräteliste</button>${nextOpen ? `<button class="btn pri" data-act="openDev" data-id="${nextOpen.id}">Nächstes Gerät</button>` : ''}`
       : `<span class="hint bad">${ICON.warn} ${needsPassQ(c, d) && !d.pass ? 'Bestanden: Ja oder Nein' : 'Noch die drei CE-Texte ausfüllen'}</span>`;
   }
-  const check = `<div class="geraet ${idx !== -1 && d.ans[steps[idx].id]?.st === 'nok' ? 'fokus' : ''}"><div class="card stack gh"><div class="row"><div class="grow"><h2>${esc(d.sn)}</h2><div class="small muted">${[d.typ, d.linie, d.child].filter(Boolean).map(esc).join(' · ')}</div></div><span class="badge b-run">${esc(fam)}</span></div>
+  const check = `<div class="geraet ${idx !== -1 && d.ans[steps[idx].id]?.st === 'nok' ? 'fokus' : ''}"><div class="card stack gh"><div class="row"><div class="grow"><h2>${esc(d.sn)}</h2><div class="small muted">${[d.typ, d.linie, d.child].filter(Boolean).map(esc).join(' · ')}</div></div><span class="badge b-run">${esc(fam)}</span>${locked ? '' : `<button class="trash" data-act="delDev" aria-label="Gerät löschen">${ICON.trash}</button>`}</div>
       <div><div class="pills">${pills}</div><div class="row"><span class="small muted grow">${idx === -1 ? 'Alle Schritte erledigt' : `Schritt ${idx + 1} von ${steps.length}`}</span>
       ${idx !== -1 && !locked && allOkLabel ? `<button class="btn sec" data-act="allOk">${ICON.check} ${allOkLabel}</button>` : ''}</div></div></div>
     <div class="mitte">${mitte}</div><div class="card gl">${pg(`st-${d.id}-${idx}`, liste, 'sts', idx === -1 ? 0 : idx)}</div></div>`;
   const linien = [...new Set(c.devices.map(x => x.linie).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de', { numeric: true }));
   const info = `<div class="two"><div class="card stack"><h2>Linie</h2>${locked ? `<div>${esc(d.linie || 'Keine Linie')}</div>` : `<div class="chips">${linien.map(l => `<button class="chip ${d.linie === l ? 'on' : ''}" data-act="setLinie" data-v="${esc(l)}">${esc(l)}</button>`).join('')}<button class="chip" data-act="newLinie">+ Linie</button></div>`}</div>
-    <div class="card stack"><h2>${ARTEN[c.art].next}</h2><div class="row"><span class="grow"><b>${nextDue(c, d)}</b> <span class="small muted">(${intervalFor(c, d)} Monate)</span></span>${ivSelect('dev', d.interval, locked, 'wie Gerätetyp (' + famInterval(c, d.fam) + ')')}</div></div></div>`;
+    <div class="card stack"><h2>${ARTEN[c.art].next}</h2><div class="row"><b class="grow">${nextDue(c, d)}</b>${ivSelect(intervalFor(c, d), locked)}</div><div class="small muted">Gilt nur für dieses Gerät und wird für den nächsten Einsatz gemerkt.</div></div></div>`;
   const fotos = `<div class="card stack fill"><div><h2>Weitere Fotos zum Gerät</h2><div class="small muted">Optional, erscheinen im Bericht.</div></div>${photoGrid(d.photos, 0, 'dev', locked, 'ph-dev')}</div>`;
   return topbar(`SN ${d.sn}`.replace('SN SN', 'SN'), 'case') + `<main class="wrap">${tabs('dtab', [['check', 'Checkliste'], ['fotos', `Fotos${(d.photos || []).length ? ` (${d.photos.length})` : ''}`], ['info', 'Linie &amp; Intervall']], ui.dtab)}
     ${{ check, fotos, info }[ui.dtab]}</main>${bar ? `<div class="bar">${bar}</div>` : ''}`;
@@ -846,6 +848,20 @@ async function evModal(titel, e, nurZeit, loeschen) {
   return out;
 }
 
+async function delDevices(list) {
+  const c = cur(); if (!list.length || c.closed?.at) return;
+  const fotos = new Set(); list.forEach(d => photoRefs(d, fotos)); const begonnen = list.filter(d => devStarted(c, d)).length;
+  const weg = [begonnen && (list.length === 1 ? 'die bisherigen Eintragungen' : `die Eintragungen zu ${nOf(begonnen, 'begonnenen Gerät', 'begonnenen Geräten')}`), fotos.size && nOf(fotos.size, 'Foto', 'Fotos')].filter(Boolean).join(' und ');
+  const r = await modal(`<h2>${list.length === 1 ? 'Gerät löschen?' : `${list.length} Geräte löschen?`}</h2><div>${list.length === 1 ? `<b>${esc(list[0].sn)}</b>${list[0].typ ? ' · ' + esc(list[0].typ) : ''}` : esc(list.slice(0, 6).map(d => d.sn).join(', ')) + (list.length > 6 ? ` und ${list.length - 6} weitere` : '')}</div>
+    <div class="small muted">${weg ? `Dabei gehen auch ${weg} verloren. ` : ''}Das lässt sich nicht rückgängig machen.</div>
+    <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn bad" data-m="ok">Löschen</button></div>`);
+  if (!r) return;
+  const ids = new Set(list.map(d => d.id)); c.devices = c.devices.filter(d => !ids.has(d.id));
+  if (!c.devices.length) delete c.ue.doneAt;
+  ui.selecting = false; ui.selected.clear(); await save(c, true);
+  for (const id of fotos) await DB.del('photos', id);
+  ui.ctab = 'dev'; go('case'); toast(list.length === 1 ? 'Gerät gelöscht' : `${list.length} Geräte gelöscht`);
+}
 const ACT = {
   ctab(ds) { ui.ctab = ds.k; go('case'); },
   dtab(ds) { ui.dtab = ds.k; render(); },
@@ -924,6 +940,8 @@ const ACT = {
   },
   filter(ds) { ui.filter = ds.f; render(); },
   group(ds) { ui.group = ds.g; render(); },
+  delDev() { return delDevices([curDev()]); },
+  delDevs() { return delDevices(cur().devices.filter(d => ui.selected.has(d.id))); },
   async bulkLinie() {
     const c = cur(); const lines = [...new Set(c.devices.map(d => d.linie).filter(Boolean))];
     const r = await modal(`<h2>Linie für ${ui.selected.size} Gerät(e)</h2><label class="field">Linie<input class="inp" name="name" list="linien" value="${esc(c.lastLinie || 'Linie ' + (lines.length + 1))}"><datalist id="linien">${lines.map(l => `<option value="${esc(l)}">`).join('')}</datalist></label>
@@ -952,8 +970,8 @@ const ACT = {
   },
   openDev(ds) {
     const c = cur();
-    if (!c.closed?.at && !unlocked(c)) { toast('Erst „Einsatz starten“ und Foto „Kundenzustand vorher“'); return; }
     if (ui.selecting) { ACT.sel(ds); return; }
+    if (!c.closed?.at && !startOf(c)) { toast('Erst oben „Beim Kunden angekommen“ antippen'); return; }
     ui.devId = ds.id; const d = curDev(); if (!d.linie && c.lastLinie && !c.closed?.at) { d.linie = c.lastLinie; save(); }
     ui.search = ''; ui.dtab = 'check'; ui.ce = 'desc'; go('device');
   },
@@ -1029,9 +1047,9 @@ const ACT = {
       <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok" data-req="text">Hinzufügen</button></div>`);
     if (!r) return; const c = cur(); c.nachtraege.push({ at: Date.now(), text: r.text.trim() }); save(); render();
   },
-  async delCase() {
-    const c = cur();
-    const r = await modal(`<h2>Einsatz löschen?</h2><div>„${esc(c.kunde || 'Einsatz')}“ wird mit allen Fotos endgültig von diesem Gerät gelöscht.</div>
+  async delCase(ds) {
+    const c = cases.find(x => x.id === ds.id); if (!c || c.closed?.at) return;
+    const r = await modal(`<h2>Einsatz löschen?</h2><div><b>${esc(c.kunde || 'Kunde noch offen')}</b> · ${[ARTEN[c.art].name, c.von && terminTxt(c), c.parent, c.devices.length && nOf(c.devices.length, 'Gerät', 'Geräte')].filter(Boolean).map(esc).join(' · ')}</div><div class="small muted">Wird mit allen Fotos endgültig von diesem iPad gelöscht.</div>
       <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn bad" data-m="ok">Endgültig löschen</button></div>`);
     if (!r) return;
     for (const p of await DB.all('photos')) if (p.caseId === c.id) await DB.del('photos', p.id);
@@ -1061,6 +1079,18 @@ function setBind(path, value, el) {
   }
   if (root === 'vorher' || root === 'nachher') ui.keep = root;   // Karte bleibt stehen, solange getippt wird
 }
+// Lange drücken: data-hold nennt die Aktion. Der Klick beim Loslassen wird danach verschluckt, Wischen bricht ab.
+let hold = null, gehalten = false;
+const holdStop = () => { clearTimeout(hold?.t); hold = null; };
+document.addEventListener('pointerdown', e => {
+  holdStop(); gehalten = false; const b = e.target.closest('[data-hold]'); if (!b || e.button) return;
+  hold = { x: e.clientX, y: e.clientY, t: setTimeout(() => { hold = null; gehalten = true; ACT[b.dataset.hold]?.(b.dataset, b); }, 550) };
+});
+document.addEventListener('pointermove', e => { if (hold && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 10) holdStop(); });
+['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, holdStop));
+document.addEventListener('scroll', holdStop, true);
+document.addEventListener('contextmenu', e => { if (e.target.closest('[data-hold]')) e.preventDefault(); });
+document.addEventListener('click', e => { if (gehalten) { gehalten = false; e.stopPropagation(); e.preventDefault(); } }, true);
 document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (!b || b.disabled) return; e.preventDefault(); ACT[b.dataset.act]?.(b.dataset, b); });
 // Vom Home-Bildschirm gestartet meldet iPadOS die Höhe ohne Statusleiste, unten bliebe ein leerer Streifen. Nur im Vollbild ausgleichen, nicht im kleinen Fenster.
 function hoehe() {
@@ -1081,12 +1111,9 @@ document.addEventListener('change', async e => {
     const set = (id, v) => { const i = $('#nc-' + id); if (v && !i.value.trim()) i.value = v; };
     ['str', 'plz', 'ort'].forEach(f => set(f, k.adr?.[f])); set('land', k.land); KONTAKTE.forEach(([n]) => ['name', 'tel'].forEach(f => set(`${n}-${f}`, k[n]?.[f]))); return;
   }
-  if (el.dataset.iv) {
-    const c = cur(), v = el.value === '' ? null : +el.value; c.intervals = c.intervals || { def: 12, byFam: {} };
-    if (el.dataset.iv === 'def') c.intervals.def = v ?? 12;
-    else if (el.dataset.iv === 'dev') { const d = curDev(); if (v == null) delete d.interval; else d.interval = v; }
-    else { const f = el.dataset.iv.slice(4); if (v == null) delete c.intervals.byFam[f]; else c.intervals.byFam[f] = v; }
-    if (el.dataset.iv !== 'dev') saveIntervals(c); save(); render(); return;
+  if (el.dataset.iv !== undefined) {
+    const c = cur(), d = curDev(); d.interval = +el.value; c.intervals = c.intervals || { def: 12, byFam: {} }; (c.intervals.bySn = c.intervals.bySn || {})[d.sn] = d.interval;
+    saveIntervals(c, d); save(); render(); return;
   }
   if (el.dataset.photo && el.files?.[0]) {
     const ctx = el.dataset.photo, d = curDev();
@@ -1279,10 +1306,11 @@ async function renderPdf(c, pageRef) {
   y -= 62;
   // Infobox
   const colW = (CW - 32) / 3; const u = c.ue || {};
+  const zustandTxt = ['vorher', 'nachher'].filter(k => (c.zustand[k].photos || []).length).join(' / ');
   const infoCols = [
     ['KUNDE', [[c.kunde || '–', true], ...addrLines(c).map(l => [l]), [c.land], ...(c.ap ? [['Ansprechpartner: ' + c.ap]] : KONTAKTE.filter(([k]) => c[k]?.name).map(([k, l]) => [`${l}: ${c[k].name}`]))]],
     ['EINSATZ', [[ARTEN[c.art].name], [dateStr], [c.times.ende ? `Ankunft ${fmtT(tv(c.times.ankunft))} · Ende ${fmtT(tv(c.times.ende))}` : ''], ['Techniker: ' + (settings.name || '–')]]],
-    ['ÜBERGABE', [[u.funk === 'ja' ? 'Funktionstest durchgeführt' : 'Kein Funktionstest: ' + (u.funkText || '')], [u.prod === 'ja' ? 'Test unter Produktionsbedingungen: Ja' : 'Test unter Produktionsbedingungen: Nein'], ...(u.prod === 'nein' ? [['Grund: ' + (u.prodReason === 'Sonstiges' ? u.prodText : u.prodReason)], ['Ersatzweise: ' + (u.ersatz || '')]] : []), ['Kundenzustand vorher / nachher dokumentiert']]]];
+    ['ÜBERGABE', [[u.funk === 'ja' ? 'Funktionstest durchgeführt' : 'Kein Funktionstest: ' + (u.funkText || '')], [u.prod === 'ja' ? 'Test unter Produktionsbedingungen: Ja' : 'Test unter Produktionsbedingungen: Nein'], ...(u.prod === 'nein' ? [['Grund: ' + (u.prodReason === 'Sonstiges' ? u.prodText : u.prodReason)], ['Ersatzweise: ' + (u.ersatz || '')]] : []), [zustandTxt ? `Kundenzustand ${zustandTxt} dokumentiert` : '']]]];
   const infoLines = infoCols.map(([, ls]) => ls.filter(l => l[0]).flatMap(([t, b]) => wrap(t, b ? FB : F, b ? 10.5 : 8.5, colW).map(w => [w, b])));
   const ih = 30 + Math.max(...infoLines.map(l => l.length)) * 12.5;
   R(M, y - ih, CW, ih, C.s);
@@ -1411,7 +1439,7 @@ async function renderPdf(c, pageRef) {
   }
 
   /* ---------- Übergabe & Protokoll */
-  const SUBU = 'Übergabe & Dokumentation'; y -= 8; ensure(200, SUBU); sectionTitle('Übergabe & Kundenzustand');
+  const SUBU = 'Übergabe & Dokumentation'; y -= 8; ensure(200, SUBU); sectionTitle(zustandTxt ? 'Übergabe & Kundenzustand' : 'Übergabe');
   const ul = wrap(ueSentence(c), F, 9, CW); ul.forEach(l => { ensure(13, SUBU); T(l, M, y - 9, { s: 9 }); y -= 13; }); y -= 6;
   const zs = [...(c.zustand.vorher.photos || []).map(p => [p, 'Vorher']), ...(c.zustand.nachher.photos || []).map(p => [p, 'Nachher']), ...(u.photos || []).map(p => [p, 'Übergabe'])];
   const zn = [['Vorher', c.zustand.vorher], ['Nachher', c.zustand.nachher], ['Übergabe', u]].filter(([, z]) => !(z.photos || []).length && z.noPhoto?.on).map(([l, z]) => `${l}: kein Foto – ${z.noPhoto.reason}`);
