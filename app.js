@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.5.0';
+const APP_VERSION = '0.5.1';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -102,10 +102,10 @@ let CHECKLIST = loadChecklist();
 // geraete: arbeitet mit Gerätefamilien und eigener Checkliste je Typ
 const ARTEN = {
   wk: { name: 'Wartung & Kalibrierung', geraete: true, bericht: 'Wartungs- und Kalibrierbericht', next: 'Nächste Kalibrierung', flow: { pass: 'Device_calibration_done', fail: 'Device_calibration_failed' } },
-  w: { name: 'Wartung', geraete: true, bericht: 'Wartungsbericht', next: 'Nächste Wartung', flow: { pass: 'Device_seen_working', fail: 'Device_seen_defective' } },
+  w: { name: 'Wartung', geraete: true, bericht: 'Wartungsbericht', next: 'Nächste Wartung' },
   k: { name: 'Kalibrierung', geraete: true, bericht: 'Kalibrierbericht', next: 'Nächste Kalibrierung', flow: { pass: 'Device_calibration_done', fail: 'Device_calibration_failed' } },
   ibn: { name: 'Inbetriebnahme', bericht: 'Inbetriebnahme', next: 'Nächste Kalibrierung', flow: { pass: 'Device_commissioning', fail: 'Device_seen_defective' } },
-  rep: { name: 'Reparatur', bericht: 'Reparatur', next: 'Nächste Kalibrierung', flow: { pass: 'Device_seen_working', fail: 'Device_seen_defective' } }
+  rep: { name: 'Reparatur', bericht: 'Reparatur', next: 'Nächste Kalibrierung' }
 };
 const mitFam = c => !!ARTEN[c.art].geraete;
 // Nur Wartung: ohne Kalibrier-Schritte. Nur Kalibrierung: ohne Teile. Feinere Trennung über "nur": "w" | "k" in der Checklisten-Datei.
@@ -254,7 +254,8 @@ const anyNok = (c, d) => stepsFor(c, d).some(s => d.ans[s.id]?.st === 'nok');
 const critNok = (c, d) => stepsFor(c, d).some(s => s.critical && d.ans[s.id]?.st === 'nok');
 const needsPassQ = (c, d) => stepsDone(c, d) && anyNok(c, d) && !critNok(c, d);
 function devFail(c, d) { return critNok(c, d) || (needsPassQ(c, d) && d.pass === 'nein'); }
-const flowOf = (c, d) => ARTEN[c.art].flow[devFail(c, d) ? 'fail' : 'pass'];
+// Wartung und Reparatur haben keinen Flow, die trägt der Techniker selbst in CE ein
+const flowOf = (c, d) => ARTEN[c.art].flow?.[devFail(c, d) ? 'fail' : 'pass'] || '';
 const ceRequired = (c, d) => flowOf(c, d) === 'Device_calibration_failed';
 const ceComplete = d => ['desc', 'cause', 'sol'].every(k => (d.ce?.[k] || '').trim());
 function devDone(c, d) {
@@ -589,7 +590,7 @@ V.case = () => {
     ${started ? zustandCard(c, 'vorher') : `<div class="card stack"><button class="btn pri big" data-act="startCase">Beim Kunden angekommen – Einsatz starten</button><div class="small muted">Danach: Kundenzustand fotografieren, dann sind die Checklisten frei. Die Geräteliste kannst du jetzt schon laden.</div></div>`}
     ${(() => { const r = tagCalc(c, today()), l = r.p[r.p.length - 1]; return `<div class="card row"><div class="grow"><b>Meine Zeiten</b><div class="small muted">${l ? `Heute zuletzt: ${esc(l.n)} ${l.t}` : 'Heute noch nichts eingetragen'}</div></div><button class="btn sec" data-act="go" data-view="reise">${ICON.clock} Öffnen</button></div>`; })()}
     <div class="stages">${st(1, 'Geräte', `${done} / ${n} erledigt`)}${st(2, 'Übergabe-Check', sg >= 2 ? (c.ue?.doneAt ? 'erledigt' : 'jetzt dran') : 'nach allen Geräten')}${st(3, 'Abschluss', sg >= 3 ? (c.closed?.at ? 'erledigt' : 'jetzt dran') : 'nach Übergabe')}</div>
-    ${locked ? `<button class="btn ok big" data-act="go" data-view="done">Bericht &amp; CE-Übertragung</button>` : ''}
+    ${locked ? `<button class="btn ok big" data-act="go" data-view="done">${ARTEN[c.art].flow ? 'Bericht &amp; CE-Übertragung' : 'Bericht'}</button>` : ''}
     <div class="card stack">
       <div class="row"><h2 class="grow">Geräte</h2>${locked ? '' : `<button class="btn sec small" data-act="addDev">+ Gerät</button>`}</div>
       ${!unlocked(c) && !locked ? `<div class="lockinfo">${ICON.lock}<span>Checklisten sind gesperrt, bis der Einsatz gestartet und der Kundenzustand vorher fotografiert ist.</span></div>` : ''}
@@ -682,10 +683,10 @@ V.device = () => {
   if (idx === -1) {
     if (needsPassQ(c, d)) tail += `<div class="card stack" style="outline:2px solid var(--warn)"><h2>Auffälligkeit notiert. Gerät trotzdem bestanden?</h2><div class="small muted">Z. B. gerissene Isolierplatte, aber Kalibrierung in Ordnung → „Ja“. Die Notiz bleibt für den Travel Report.</div>
       <div class="yn"><button class="btn ${d.pass === 'ja' ? 'ok' : 'sec'}" ${locked ? 'disabled' : ''} data-act="pass" data-v="ja">Ja, bestanden</button><button class="btn ${d.pass === 'nein' ? 'bad' : 'sec'}" ${locked ? 'disabled' : ''} data-act="pass" data-v="nein">Nein, durchgefallen</button></div></div>`;
-    if ((!needsPassQ(c, d) || d.pass) && devFail(c, d)) tail += ceCard(c, d, locked);
+    if ((!needsPassQ(c, d) || d.pass) && devFail(c, d) && flowOf(c, d)) tail += ceCard(c, d, locked);
     if (devDone(c, d)) {
       const nextOpen = c.devices.find(x => !devDone(c, x) && x.id !== d.id);
-      tail += `<div class="card stack"><div class="row"><b class="grow">Ergebnis</b>${badge(devStatus(c, d))}</div><div class="small">Flow in CE: <b>${esc(flowOf(c, d))}</b></div>
+      tail += `<div class="card stack"><div class="row"><b class="grow">Ergebnis</b>${badge(devStatus(c, d))}</div>${flowOf(c, d) ? `<div class="small">Flow in CE: <b>${esc(flowOf(c, d))}</b></div>` : ''}
         ${nextOpen ? `<button class="btn pri" data-act="openDev" data-id="${nextOpen.id}">Nächstes offenes Gerät: ${esc(nextOpen.sn)}</button>` : ''}<button class="btn sec" data-act="go" data-view="case">Zur Geräteliste</button></div>`;
     } else if (devFail(c, d) && ceRequired(c, d)) tail += `<div class="lockinfo">${ICON.warn}<span>Bitte die drei CE-Texte ausfüllen, dann ist das Gerät erledigt.</span></div>`;
   }
@@ -733,7 +734,7 @@ V.sign = () => {
       <div class="grid3"><div class="val ok" style="outline:0"><b>${k.ok}</b><small>OK</small></div><div class="val" style="background:var(--warnbg)"><b style="color:var(--warnfg)">${k.note}</b><small>OK mit Hinweis</small></div><div class="val bad" style="outline:0"><b>${k.fail}</b><small>nicht bestanden</small></div></div>
       <div class="quote small">${esc(ueSentence(c))}</div></div>
   </main>
-  <div class="bar"><div class="in"><span class="hint muted small">Danach: PDF + CE-Übertragung</span><button class="btn ok" data-act="doClose">Einsatz abschließen</button></div></div>`;
+  <div class="bar"><div class="in"><span class="hint muted small">Danach: PDF${ARTEN[c.art].flow ? ' + CE-Übertragung' : ''}</span><button class="btn ok" data-act="doClose">Einsatz abschließen</button></div></div>`;
 };
 
 function copyField(label, text, id) {
@@ -742,19 +743,19 @@ function copyField(label, text, id) {
 }
 V.done = () => {
   const c = cur(); const k = counts(c);
-  const byFlow = {}; c.devices.forEach(d => (byFlow[flowOf(c, d)] = byFlow[flowOf(c, d)] || []).push(d));
-  const fails = c.devices.filter(d => devFail(c, d));
+  const mitFlow = !!ARTEN[c.art].flow, byFlow = {}; if (mitFlow) c.devices.forEach(d => (byFlow[flowOf(c, d)] = byFlow[flowOf(c, d)] || []).push(d));
+  const fails = c.devices.filter(d => devFail(c, d) && (mitFlow || Object.values(d.ce || {}).some(Boolean)));
   return topbar('Bericht', 'case') + `<main class="wrap">
     <div class="card stack" style="outline:2px solid var(--ok)"><div class="row"><span class="dot ok">${ICON.check}</span><h2 class="grow">Abgeschlossen &amp; gesperrt</h2></div>
       <div class="small muted">Abgeschlossen am ${fmtDT(c.closed.at)} · ${k.ok} OK, ${k.note} mit Hinweis, ${k.fail} nicht bestanden</div></div>
     <button class="btn pri big" data-act="pdf">PDF-Bericht teilen / speichern</button>
     ${bk.dirtySince ? `<div class="card stack" style="outline:2px solid var(--warn)"><h2>Einsatz sichern</h2><div class="small muted">Dieser Stand liegt bisher nur auf dem iPad. Am besten jetzt gleich sichern.</div><button class="btn sec" data-act="backup">Alles sichern (eine Datei)</button></div>` : ''}
-    <div class="card stack"><h2>CE-Übertragung</h2>
+    <div class="card stack"><h2>${mitFlow ? 'CE-Übertragung' : 'Geräteliste'}</h2>
       ${Object.entries(byFlow).map(([f, list]) => `<div class="row"><b class="grow" style="font-family:ui-monospace,Menlo,monospace">${esc(f)}</b><span class="badge ${f.includes('failed') || f.includes('defective') ? 'b-def' : 'b-ok'}">${list.length} Gerät${list.length === 1 ? '' : 'e'}</span></div>`).join('')}
-      <div class="small muted">Die Geräte ohne Texte jagst du einfach über den passenden Flow. Für die Geräte unten trägst du die drei Felder ein.</div>
+      <div class="small muted">${mitFlow ? 'Die Geräte ohne Texte jagst du einfach über den passenden Flow. Für die Geräte unten trägst du die drei Felder ein.' : `Für ${ARTEN[c.art].name} gibt es keinen Flow. Das trägst du selbst in CE ein.`}</div>
       <button class="btn sec" data-act="csv">Liste als CSV (Excel) teilen</button></div>
     ${fails.map((d, i) => `<div class="card stack" style="outline:2px solid var(--bad)">
-      <div class="row"><div class="grow"><div style="font-size:22px;font-weight:700">${esc(d.child || 'ohne Child-Case')}</div><div class="small muted">SN ${esc(d.sn)} · ${esc(d.typ || '')}</div></div><span class="badge b-def">${esc(flowOf(c, d))}</span></div>
+      <div class="row"><div class="grow"><div style="font-size:22px;font-weight:700">${esc(d.child || 'ohne Child-Case')}</div><div class="small muted">SN ${esc(d.sn)} · ${esc(d.typ || '')}</div></div>${mitFlow ? `<span class="badge b-def">${esc(flowOf(c, d))}</span>` : ''}</div>
       ${copyField('Description of Problem', d.ce?.desc || '–', 'cd' + i)}${copyField('Cause of Problem', d.ce?.cause || '–', 'cc' + i)}${copyField('Solution of Problem', d.ce?.sol || '–', 'cs' + i)}</div>`).join('')}
     <div class="card stack"><div class="lbl">Nachträge</div>
       ${(c.nachtraege || []).map(n => `<div class="small"><b>${fmtDT(n.at)}</b> · ${esc(n.text)}</div>`).join('') || '<div class="small muted">Keine. Nachträge erscheinen im PDF mit eigenem Zeitstempel.</div>'}
