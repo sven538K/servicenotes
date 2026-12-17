@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.6.2';
+const APP_VERSION = '0.6.3';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -270,6 +270,7 @@ function devDone(c, d) {
   if (ceRequired(c, d) && !ceComplete(d)) return false;
   return true;
 }
+const caseTxt = (c, d) => d.child && d.child === c.parent ? 'Parent-Case ' + d.child : d.child;
 const devStarted = (c, d) => stepsFor(c, d).some(s => d.ans[s.id]?.st);
 function devStatus(c, d) {
   if (!devDone(c, d)) return devStarted(c, d) ? 'run' : 'open';
@@ -603,7 +604,7 @@ CT.dev = c => {
     return head + groups[k].map(d => {
       const sel = ui.selected.has(d.id);
       return `<div class="dev">${ui.selecting ? `<button class="cb ${sel ? 'on' : ''}" data-act="sel" data-id="${d.id}" aria-label="auswählen">${sel ? ICON.check : ''}</button>` : ''}
-        <div class="main" data-act="openDev" data-id="${d.id}"><div class="sn">${esc(d.sn)}</div><div class="meta">${[d.typ || 'ohne Typ', d.linie, d.child, d.bulk ? 'Sammel-Abschluss' : ''].filter(Boolean).map(esc).join(' · ')}</div></div>${badge(devStatus(c, d))}</div>`;
+        <div class="main" data-act="openDev" data-id="${d.id}"><div class="sn">${esc(d.sn)}</div><div class="meta">${[d.typ || 'ohne Typ', d.linie, caseTxt(c, d), d.bulk ? 'Sammel-Abschluss' : ''].filter(Boolean).map(esc).join(' · ')}</div></div>${badge(devStatus(c, d))}</div>`;
     }).join('');
   }).join('');
   // Was gerade dran ist, steht vor (hochkant) bzw. neben (quer) der Geräteliste
@@ -702,7 +703,7 @@ V.device = () => {
     bar = devDone(c, d) ? `<div class="hint row">${badge(devStatus(c, d))}<span class="small muted">${flowOf(c, d) ? `Flow in CE: <b>${esc(flowOf(c, d))}</b>` : ''}</span></div><button class="btn sec" data-act="go" data-view="case">Zur Geräteliste</button>${nextOpen ? `<button class="btn pri" data-act="openDev" data-id="${nextOpen.id}">Nächstes Gerät</button>` : ''}`
       : `<span class="hint bad">${ICON.warn} ${needsPassQ(c, d) && !d.pass ? 'Bestanden: Ja oder Nein' : 'Noch die drei CE-Texte ausfüllen'}</span>`;
   }
-  const check = `<div class="geraet ${idx !== -1 && d.ans[steps[idx].id]?.st === 'nok' ? 'fokus' : ''}"><div class="card stack gh"><div class="row"><div class="grow"><h2>${esc(d.sn)}</h2><div class="small muted">${[d.typ, d.linie, d.child].filter(Boolean).map(esc).join(' · ')}</div></div><span class="badge b-run">${esc(fam)}</span>${locked ? '' : `<button class="trash" data-act="delDev" aria-label="Gerät löschen">${ICON.trash}</button>`}</div>
+  const check = `<div class="geraet ${idx !== -1 && d.ans[steps[idx].id]?.st === 'nok' ? 'fokus' : ''}"><div class="card stack gh"><div class="row"><div class="grow"><h2>${esc(d.sn)}</h2><div class="small muted">${[d.typ, d.linie, caseTxt(c, d)].filter(Boolean).map(esc).join(' · ')}</div></div><span class="badge b-run">${esc(fam)}</span>${locked ? '' : `<button class="trash" data-act="delDev" aria-label="Gerät löschen">${ICON.trash}</button>`}</div>
       <div><div class="pills">${pills}</div><div class="row"><span class="small muted grow">${idx === -1 ? 'Alle Schritte erledigt' : `Schritt ${idx + 1} von ${steps.length}`}</span>
       ${idx !== -1 && !locked && allOkLabel ? `<button class="btn sec" data-act="allOk">${ICON.check} ${allOkLabel}</button>` : ''}</div></div></div>
     <div class="mitte">${mitte}</div><div class="card gl">${pg(`st-${d.id}-${idx}`, liste, 'sts', idx === -1 ? 0 : idx)}</div></div>`;
@@ -763,7 +764,7 @@ V.done = () => {
       ${Object.entries(byFlow).map(([f, list]) => `<div class="row"><b class="grow mono">${esc(f)}</b><span class="badge ${f.includes('failed') || f.includes('defective') ? 'b-def' : 'b-ok'}">${list.length} Gerät${list.length === 1 ? '' : 'e'}</span></div>`).join('')}
       <div class="small muted">${mitFlow ? `Die Geräte jagst du über den passenden Flow.${fails.length ? ' Die Texte zum Abtippen stehen unter „CE-Texte“.' : ''}` : `Für ${ARTEN[c.art].name} gibt es keinen Flow. Das trägst du selbst in CE ein.`}</div>
       <button class="btn sec" data-act="csv">Liste als CSV (Excel) teilen</button></div></div>`,
-    ce: () => pg('ce', fails.map((d, i) => `<div class="card stack need"><div class="row"><div class="grow"><h2>${esc(d.child || 'ohne Child-Case')}</h2><div class="small muted">SN ${esc(d.sn)} · ${esc(d.typ || '')}</div></div>${mitFlow ? `<span class="badge b-def">${esc(flowOf(c, d))}</span>` : ''}</div>
+    ce: () => pg('ce', fails.map((d, i) => `<div class="card stack need"><div class="row"><div class="grow"><h2>${esc(d.child || 'ohne Case')}</h2><div class="small muted">SN ${esc(d.sn)} · ${esc(d.typ || '')}</div></div>${mitFlow ? `<span class="badge b-def">${esc(flowOf(c, d))}</span>` : ''}</div>
       ${copyField('Description of Problem', d.ce?.desc || '–', 'cd' + i)}${copyField('Cause of Problem', d.ce?.cause || '–', 'cc' + i)}${copyField('Solution of Problem', d.ce?.sol || '–', 'cs' + i)}</div>`).join(''), 'cols'),
     nt: () => `<div class="card stack fill"><div class="row"><div class="grow"><h2>Nachträge</h2><div class="small muted">Erscheinen im PDF mit eigenem Zeitstempel.</div></div><button class="btn sec" data-act="nachtrag">+ Nachtrag hinzufügen</button></div>
       ${pg('nt', nt.map(n => `<div><b>${fmtDT(n.at)}</b><br>${esc(n.text)}</div>`).join('') || '<div class="small muted">Keine.</div>')}</div>`
@@ -898,6 +899,7 @@ const ACT = {
     }
     if ((f.kunde && !c.kunde) || (f.art === 'w') !== (c.art === 'w')) c.intervals = loadIntervals(f.kunde, f.art);
     if (artNeu) { delete c.ue.doneAt; c.devices.forEach(d => delete d.pass); }
+    if (c.parent) c.devices.forEach(d => { if (d.child === c.parent) d.child = f.parent; });
     Object.assign(c, f); delete c.adresse; delete c.ap;
     c.devices.forEach(d => { if (d.interval) saveIntervals(c, d); });
     await save(c, true); go('case'); toast('Gespeichert');
@@ -927,19 +929,23 @@ const ACT = {
       <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok" data-req="d,t">Hinzufügen</button></div>`);
     if (r) { evPush(cur(), r.d, { a: r.a, t: r.t.slice(0, 5) }); saveReise(); render(); }
   },
+  pickCase(ds) { document.querySelectorAll('#nd-case .chip').forEach(b => b.classList.toggle('on', b.dataset.k === ds.k)); $('#nd-child').hidden = ds.k === 'parent'; },
   async addDev() {
     const c = cur();
     const known = [...new Set([...c.devices.map(d => d.typ), ...(c.checklist.families || []).map(f => f.match?.[0])].filter(Boolean))];
+    // Zu einem Case gehört genau ein Gerät: Die Frage kommt, solange der Parent-Case noch keins hat
+    const frei = !!c.parent && !c.devices.some(d => d.child === c.parent);
     const r = await modal(`<h2>Gerät hinzufügen</h2>
       <label class="field">Gerätetyp<input class="inp" name="typ" list="typen" placeholder="z. B. SPARK 6030 HF"><datalist id="typen">${known.map(t => `<option value="${esc(t)}">`).join('')}</datalist></label>
       <label class="field">Seriennummer (Pflicht)<input class="inp" name="sn" placeholder="z. B. SN-2168-0094 oder 7533/1845-0611"></label>
-      <label class="field">Child-Case (optional)<input class="inp" name="child"></label>
+      ${frei ? `<div class="field">Mit Parent-Case ${esc(c.parent)} verknüpfen?<div class="chips" id="nd-case"><button class="chip on" data-act="pickCase" data-k="parent">Ja, verknüpfen</button><button class="chip" data-act="pickCase" data-k="child">Nein</button></div></div>` : ''}
+      <label class="field" id="nd-child" ${frei ? 'hidden' : ''}>Child-Case (optional)<input class="inp" name="child"></label>
       <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok" data-req="sn">Hinzufügen</button></div>`);
-    if (!r) return;
+    if (!r) return; const child = frei && $('#nd-case .on').dataset.k === 'parent' ? c.parent : r.child.trim();
     const sn = r.sn.trim().toUpperCase().startsWith('SN') ? r.sn.trim().toUpperCase() : r.sn.trim();
     if (!SN_RE.test(sn) && !confirm(`„${sn}“ passt zu keinem bekannten Seriennummer-Format (SN-2042-0091 oder 13053/580-0211). Trotzdem übernehmen?`)) return;
     if (c.devices.some(d => d.sn === sn)) { toast('Seriennummer gibt es schon'); return; }
-    c.devices.push(newDevice(c, sn, r.typ.trim(), r.child.trim())); save(); render();
+    c.devices.push(newDevice(c, sn, r.typ.trim(), child)); save(); render();
   },
   filter(ds) { ui.filter = ds.f; render(); },
   group(ds) { ui.group = ds.g; render(); },
@@ -1211,7 +1217,7 @@ async function shareFile(blob, name, type) {
 }
 const pdfName = c => `ServiceNotes_${(c.parent || c.kunde || 'Einsatz').replace(/[^\wäöüÄÖÜß-]/g, '_')}_${fmtD(startOf(c) || c.createdAt).split('.').reverse().join('-')}.pdf`;
 function buildCsv(c) {
-  const rows = [['Child-Case', 'Seriennummer', 'Typ', 'Ergebnis', 'Flow', 'Description of Problem', 'Cause of Problem', 'Solution of Problem', 'Ersatz-/Wartungsteile']];
+  const rows = [['Case', 'Seriennummer', 'Typ', 'Ergebnis', 'Flow', 'Description of Problem', 'Cause of Problem', 'Solution of Problem', 'Ersatz-/Wartungsteile']];
   c.devices.forEach(d => rows.push([d.child, d.sn, d.typ, STATUS[devStatus(c, d)][0], flowOf(c, d), d.ce?.desc || '', d.ce?.cause || '', d.ce?.sol || '', partsTxt(partsOf(c, d))]));
   return '\uFEFF' + rows.map(r => r.map(x => `"${String(x ?? '').replace(/"/g, '""')}"`).join(';')).join('\r\n');
 }
@@ -1363,7 +1369,7 @@ async function renderPdf(c, pageRef) {
   /* ---------- Gerätedetails: nur Auffälliges und Geräte mit erweitertem Umfang */
   const bigDevs = ordered.filter(d => needsBigCard(c, d));
   const SUBD = 'Gerätedetails'; let lastGroup = null;
-  const metaRow = (d, x, w) => { const items = [['LINIE', d.linie || '–'], ['CHILD-CASE', d.child || '–'], ['ABGESCHLOSSEN', fmtT(lastDone(d)) + ' Uhr'], ['NÄCHSTE PRÜFUNG', nextDue(c, d)]]; const cw = w / 4;
+  const metaRow = (d, x, w) => { const items = [['LINIE', d.linie || '–'], [d.child && d.child === c.parent ? 'PARENT-CASE' : 'CHILD-CASE', d.child || '–'], ['ABGESCHLOSSEN', fmtT(lastDone(d)) + ' Uhr'], ['NÄCHSTE PRÜFUNG', nextDue(c, d)]]; const cw = w / 4;
     items.forEach(([l, v], i) => { T(l, x + i * cw, y, { b: true, s: 6.3, c: C.g }); T(v, x + i * cw, y - 11, { s: 8.5, b: i === 3, max: cw - 4 }); }); };
   const cardHead = (d, st, h) => { R(M, y - h, CW, h, C.k); const nb = num.get(d.id); R(M + 8, y - h + (h - 14) / 2, 22, 14, C.y); T(nb, M + 19, y - h + (h - 14) / 2 + 4, { center: true, b: true, s: 8.5 });
     let x = M + 38; x += T(d.typ || 'Gerät', x, y - h / 2 - 4, { b: true, s: h > 22 ? 11 : 10, c: C.w }); T(`SN ${d.sn}`, x + 8, y - h / 2 - 3.5, { s: 8.5, c: C.mid }); badge(st, A4[0] - M - 8, y - h / 2 - 7); };
@@ -1402,7 +1408,7 @@ async function renderPdf(c, pageRef) {
 
   /* ---------- Geräteliste (alle Geräte) */
   const SUBL = 'Geräteliste'; newPage(SUBL); sectionTitle('Geräteliste');
-  const cols = [['#', 20], ['Gerät', 118], ['Seriennummer', 92], ['Child-Case', 82], ['Ergebnis', 100], ['Nächste Prüfung', 70], ['Details', 33]];
+  const cols = [['#', 20], ['Gerät', 118], ['Seriennummer', 92], ['Case', 82], ['Ergebnis', 100], ['Nächste Prüfung', 70], ['Details', 33]];
   const head = () => { R(M, y - 16, CW, 16, C.k); let x = M + 5; cols.forEach(([h, w], i) => { if (i === cols.length - 1) T(h, M + CW - 5, y - 11, { right: true, b: true, s: 7.5, c: C.w }); else T(h, x, y - 11, { b: true, s: 7.5, c: C.w }); x += w; }); y -= 16; };
   head();
   for (const g of groups) {
