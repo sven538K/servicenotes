@@ -255,3 +255,5 @@ textarea.inp{height:auto;min-height:84px;padding:11px 14px;resize:none}
 }
 @media (orientation:portrait),(max-width:899px){ .form{display:flex;flex-direction:column;gap:var(--g2)} }
 @media (max-width:600px){ .sb.nok{display:flex} .grid-ort{grid-template-columns:repeat(2,minmax(0,1fr))} .pg.devs{grid-template-columns:minmax(0,1fr)} .bar{flex-wrap:wrap} }
+/* Übergabe-Check quer: Auswahl in einer Zeile, damit nichts scrollt */
+@media (orientation: landscape) { .ue .chip { padding-inline: 12px; } }

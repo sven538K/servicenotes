@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.7.0';
+const APP_VERSION = '0.7.1';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -120,7 +120,19 @@ const mitFam = c => !!ARTEN[c.art].geraete;
 // Nur Wartung: ohne Kalibrier-Schritte. Nur Kalibrierung: ohne Teile. Feinere Trennung über "nur": "w" | "k" in der Checklisten-Datei.
 const KAL_STEPS = ['kal', 'zert', 'aufkleber'];
 const stepInArt = (art, s) => art === 'w' ? s.nur !== 'k' && !KAL_STEPS.includes(s.id) : art === 'k' ? s.nur !== 'w' && s.type !== 'parts' : true;
-const PROD_REASONS = ['Keine Produktion am Einsatztag', 'Produktionsmaterial fehlte', 'Kunde wollte nicht warten', 'Sonstiges'];
+// [Text im Bericht, Beschriftung]
+const PROD_REASONS = [['Keine Produktion am Einsatztag', 'Keine Produktion'], ['Produktionsmaterial fehlte', 'Material fehlte'], ['Anlage war nicht hochgefahren', 'Anlage war aus'], ['Kunde wollte nicht warten', 'Kunde wollte nicht warten'], ['Sonstiges', 'Sonstiges']];
+// Ersatz für den Produktionstest. Prüfstifte und Kalibrierung gibt es nur bei Einsätzen mit Kalibrierung
+const KEIN_ERSATZ = 'Kein Ersatztest möglich';
+const mitKal = c => c.art === 'wk' || c.art === 'k';
+// [Text im Bericht, Beschriftung]
+const ersatzListe = c => [...(mitKal(c) ? [['Prüfung mit Prüfstiften', 'Prüfstifte'], ['Funktionsprüfung durch die Kalibrierung', 'Kalibrierung']] : []), ['Probelauf im Leerlauf', 'Leerlauf'], [KEIN_ERSATZ, 'Gar nicht'], ['Anderes', 'Anderes']];
+const ersatzArt = u => u.ersatzArt || (u.ersatz ? 'Anderes' : '');
+const ersatzTxt = u => ersatzArt(u) === 'Anderes' ? (u.ersatz || '').trim() : ersatzArt(u);
+// Nachweis, dass das Gerät läuft: Foto oder u.noPhoto = { on, art, reason }
+const NACHWEIS = { foto: 'Foto', zert: 'Kalibrier-Zertifikat', bild: 'Auf Foto nicht erkennbar', anders: 'Anderes' };
+const NACHWEIS_TXT = { zert: 'siehe Kalibrier-Zertifikat', bild: 'Die Funktion ist auf einem Foto nicht erkennbar' };
+const nachweisArt = u => u.noPhoto?.on ? u.noPhoto.art || 'anders' : 'foto';
 
 /* ------------------------------------------------------------ Zustand */
 let cases = [];
@@ -377,11 +389,11 @@ function ueMissing(u) {
   if (u.prod === 'nein') {
     if (!u.prodReason) m.push('Grund wählen, warum kein Produktionstest');
     else if (u.prodReason === 'Sonstiges' && !(u.prodText || '').trim()) m.push('„Sonstiges“ beschreiben');
-    if (!(u.ersatz || '').trim()) m.push('Beschreiben, wie ersatzweise getestet wurde');
+    if (u.funk !== 'nein' && !ersatzTxt(u)) m.push(ersatzArt(u) ? 'Beschreiben, wie ersatzweise geprüft wurde' : 'Wählen, wie ersatzweise geprüft wurde');
   }
   if (!(u.photos || []).length) {
-    if (u.noPhoto?.on) { if (!(u.noPhoto.reason || '').trim()) m.push('Grund angeben, warum kein Foto möglich ist'); }
-    else m.push('Pflichtfoto vom laufenden Gerät');
+    if (u.noPhoto?.on) { if (!(u.noPhoto.reason || '').trim()) m.push('Anderen Nachweis beschreiben'); }
+    else m.push('Funktionsnachweis: Foto machen oder anderes wählen');
   }
   return m;
 }
@@ -391,7 +403,8 @@ function ueSentence(c) {
   if (u.funk === 'ja') p.push('Ein Funktionstest wurde durchgeführt.');
   if (u.funk === 'nein') p.push(`Ein Funktionstest war nicht möglich: ${u.funkText || '…'}.`);
   if (u.prod === 'ja') p.push(`Die Geräte wurden am ${d} unter realen Produktionsbedingungen getestet.`);
-  if (u.prod === 'nein') { const g = u.prodReason === 'Sonstiges' ? (u.prodText || '…') : (u.prodReason || '…'); p.push(`Ein Test unter realen Produktionsbedingungen war am ${d} nicht möglich (Grund: ${g}). Ersatzweise: ${u.ersatz || '…'}.`); }
+  if (u.prod === 'nein') { const g = u.prodReason === 'Sonstiges' ? (u.prodText || '…') : (u.prodReason || '…'); p.push(`Ein Test unter realen Produktionsbedingungen war am ${d} nicht möglich (Grund: ${g}).`);
+    const e = ersatzTxt(u); if (e === KEIN_ERSATZ) p.push('Auch ein Ersatztest war nicht möglich.'); else if (e || u.funk !== 'nein') p.push(`Ersatzweise: ${e || '…'}.`); }
   p.push('Die Geräte wurden im dokumentierten Zustand übergeben.');
   return p.join(' ');
 }
@@ -743,15 +756,19 @@ V.device = () => {
 V.ue = () => {
   const c = cur(); const u = c.ue; const locked = !!u.doneAt;
   const yn = (f, val) => `<div class="yn"><button class="btn ${val === 'ja' ? 'ok' : 'sec'}" ${locked ? 'disabled' : ''} data-act="ue" data-f="${f}" data-v="ja">Ja</button><button class="btn ${val === 'nein' ? 'warn' : 'sec'}" ${locked ? 'disabled' : ''} data-act="ue" data-f="${f}" data-v="nein">Nein</button></div>`;
-  const miss = ueMissing(u);
+  const miss = ueMissing(u), nw = nachweisArt(u);
+  const chips = (list, on, attr) => `<div class="chips">${list.map(([k, n]) => `<button class="chip ${k === on ? 'on' : ''}" ${locked ? 'disabled' : ''} ${attr} data-v="${esc(k)}">${esc(n)}</button>`).join('')}</div>`;
   const frage = (t, f, val, mehr, cls = '') => `<div class="card stack ${cls}"><h2>${t}</h2>${yn(f, val)}${mehr}</div>`;
-  return topbar('Übergabe-Check', 'case') + `<main class="wrap"><div class="two">
+  return topbar('Übergabe-Check', 'case') + `<main class="wrap ue"><div class="two">
     <div class="spalte">${frage('Funktionstest durchgeführt?', 'funk', u.funk, u.funk === 'nein' ? `<label class="field">Warum nicht? (Pflicht)<input class="inp" data-bind="ue.funkText" value="${esc(u.funkText)}" ${locked ? 'disabled' : ''}></label>` : '')}
-    ${frage('Unter realen Produktionsbedingungen getestet?', 'prod', u.prod, u.prod === 'nein' ? `<div class="field">Warum nicht? (Pflicht)<div class="chips">${PROD_REASONS.map(r => `<button class="chip ${u.prodReason === r ? 'on' : ''}" ${locked ? 'disabled' : ''} data-act="ue" data-f="prodReason" data-v="${esc(r)}">${esc(r)}</button>`).join('')}</div></div>
+    ${frage('Unter realen Produktionsbedingungen getestet?', 'prod', u.prod, u.prod === 'nein' ? `<div class="field">Warum nicht? (Pflicht)${chips(PROD_REASONS, u.prodReason, 'data-act="ue" data-f="prodReason"')}</div>
       ${u.prodReason === 'Sonstiges' ? `<label class="field">Beschreibung<input class="inp" data-bind="ue.prodText" value="${esc(u.prodText)}" ${locked ? 'disabled' : ''}></label>` : ''}
-      <label class="field">Ersatzweise getestet als (Pflicht)<input class="inp" data-bind="ue.ersatz" value="${esc(u.ersatz)}" placeholder="z. B. Probelauf im Leerlauf, 15 Min., ohne Störung" ${locked ? 'disabled' : ''}></label>` : '', u.prod === 'nein' ? 'late-o' : '')}</div>
-    <div class="spalte"><div class="card stack"><div><h2>Nachweis vom laufenden Gerät</h2><div class="small muted">Am besten mit Display oder Messwerten im Bild.</div></div>
-      ${u.noPhoto?.on && !(u.photos || []).length ? '' : photoGrid(u.photos, u.noPhoto?.on ? 0 : 1, 'ue', locked)}${!locked && (!(u.photos || []).length || u.noPhoto?.on) ? noPhotoBox(u.noPhoto, 'ue') : ''}</div>
+      ${u.funk === 'nein' ? '' : `<div class="field">Wie stattdessen geprüft? (Pflicht)${chips(ersatzListe(c), ersatzArt(u), 'data-act="ue" data-f="ersatzArt"')}</div>
+      ${ersatzArt(u) === 'Anderes' ? `<label class="field">Beschreibung<input class="inp" data-bind="ue.ersatz" value="${esc(u.ersatz)}" placeholder="z. B. Probelauf mit Musterkabel, 15 Min." ${locked ? 'disabled' : ''}></label>` : ''}`}` : '', u.prod === 'nein' ? 'late-o' : '')}</div>
+    <div class="spalte"><div class="card stack"><div><h2>Funktionsnachweis</h2><div class="small muted">Ein Foto nur, wenn man darauf etwas erkennt, zum Beispiel Display oder Messwerte.</div></div>
+      ${chips(Object.entries(NACHWEIS).filter(([k]) => k !== 'zert' || mitKal(c)), nw, 'data-act="nachweis"')}
+      ${nw === 'foto' || (u.photos || []).length ? photoGrid(u.photos, nw === 'foto' ? 1 : 0, 'ue', locked) : ''}
+      ${nw === 'anders' ? `<label class="field">Beschreibung (Pflicht)<input class="inp" data-bind="ue.noPhoto.reason" value="${esc(u.noPhoto.reason)}" placeholder="z. B. Fotoverbot, Kunde hat die Anzeige gesehen" ${locked ? 'disabled' : ''}></label>` : ''}</div>
     <div class="card stack"><div class="lbl">So steht's im Bericht</div><div class="quote" id="ue-sentence">„${esc(ueSentence(c))}“</div></div></div>
   </div></main>
   <div class="bar"><span class="hint ${miss.length ? 'bad' : 'ok'}" id="ue-hint">${locked ? ICON.check + ' Abgeschlossen ' + fmtT(u.doneAt) : miss.length ? ICON.warn + ' ' + esc(miss[0]) + (miss.length > 1 ? ` (+${miss.length - 1})` : '') : ICON.check + ' Alles vollständig'}</span>
@@ -928,7 +945,7 @@ const ACT = {
       if (!r) return;
     }
     if ((f.kunde && !c.kunde) || (f.art === 'w') !== (c.art === 'w')) c.intervals = loadIntervals(f.kunde, f.art);
-    if (artNeu) { delete c.ue.doneAt; c.devices.forEach(d => delete d.pass); }
+    if (artNeu) { delete c.ue.doneAt; delete c.ue.ersatzArt; if (c.ue.noPhoto?.art === 'zert') delete c.ue.noPhoto; c.devices.forEach(d => delete d.pass); }
     if (c.parent) c.devices.forEach(d => { if (d.child === c.parent) d.child = f.parent; });
     Object.assign(c, f); delete c.adresse; delete c.ap;
     c.devices.forEach(d => { if (d.interval) saveIntervals(c, d); });
@@ -1070,7 +1087,8 @@ const ACT = {
   noPhoto(ds) { const o = ctxObj(ds.ctx); o.noPhoto = o.noPhoto?.on ? { on: false, reason: '' } : { on: true, reason: '' }; save(); render(); },
   goUe() { if (stage(cur()) < 2) return; go('ue'); },
   goSign() { if (stage(cur()) < 3) return; go('sign'); },
-  ue(ds) { cur().ue[ds.f] = ds.v; save(); render(); },
+  ue(ds) { const u = cur().ue; u[ds.f] = ds.v; if (ds.f === 'funk' && ds.v === 'nein') { delete u.ersatzArt; delete u.ersatz; } save(); render(); },
+  nachweis(ds) { cur().ue.noPhoto = ds.v === 'foto' ? { on: false, reason: '' } : { on: true, art: ds.v, reason: NACHWEIS_TXT[ds.v] || '' }; save(); render(); },
   ueDone() { const u = cur().ue; if (ueMissing(u).length) return; u.doneAt = Date.now(); u.sentence = ueSentence(cur()); save(); go('sign'); },
   ueReopen() { if (cur().closed?.at) return; delete cur().ue.doneAt; save(); render(); },
   async doClose() {
@@ -1372,7 +1390,7 @@ async function renderPdf(c, pageRef) {
   const infoCols = [
     ['KUNDE', [[c.kunde || '–', true], ...addrLines(c).map(l => [l]), [c.land], ...(c.ap ? [['Ansprechpartner: ' + c.ap]] : KONTAKTE.filter(([k]) => c[k]?.name).map(([k, l]) => [`${l}: ${c[k].name}`]))]],
     ['EINSATZ', [[ARTEN[c.art].name], [dateStr], [c.times.ende ? `Ankunft ${fmtT(tv(c.times.ankunft))} · Ende ${fmtT(tv(c.times.ende))}` : ''], ['Techniker: ' + (settings.name || '–')]]],
-    ['ÜBERGABE', [[u.funk === 'ja' ? 'Funktionstest durchgeführt' : 'Kein Funktionstest: ' + (u.funkText || '')], [u.prod === 'ja' ? 'Test unter Produktionsbedingungen: Ja' : 'Test unter Produktionsbedingungen: Nein'], ...(u.prod === 'nein' ? [['Grund: ' + (u.prodReason === 'Sonstiges' ? u.prodText : u.prodReason)], ['Ersatzweise: ' + (u.ersatz || '')]] : []), [zustandTxt ? `Kundenzustand ${zustandTxt} dokumentiert` : '']]]];
+    ['ÜBERGABE', [[u.funk === 'ja' ? 'Funktionstest durchgeführt' : 'Kein Funktionstest: ' + (u.funkText || '')], [u.prod === 'ja' ? 'Test unter Produktionsbedingungen: Ja' : 'Test unter Produktionsbedingungen: Nein'], ...(u.prod === 'nein' ? [['Grund: ' + (u.prodReason === 'Sonstiges' ? u.prodText : u.prodReason)], [ersatzTxt(u) === KEIN_ERSATZ ? KEIN_ERSATZ : ersatzTxt(u) && 'Ersatzweise: ' + ersatzTxt(u)]] : []), [zustandTxt ? `Kundenzustand ${zustandTxt} dokumentiert` : '']]]];
   const infoLines = infoCols.map(([, ls]) => ls.filter(l => l[0]).flatMap(([t, b]) => wrap(t, b ? FB : F, b ? 10.5 : 8.5, colW).map(w => [w, b])));
   const ih = 30 + Math.max(...infoLines.map(l => l.length)) * 12.5;
   R(M, y - ih, CW, ih, C.s);
@@ -1504,7 +1522,7 @@ async function renderPdf(c, pageRef) {
   const SUBU = 'Übergabe & Dokumentation'; y -= 8; ensure(200, SUBU); sectionTitle(zustandTxt ? 'Übergabe & Kundenzustand' : 'Übergabe');
   const ul = wrap(ueSentence(c), F, 9, CW); ul.forEach(l => { ensure(13, SUBU); T(l, M, y - 9, { s: 9 }); y -= 13; }); y -= 6;
   const zs = [...(c.zustand.vorher.photos || []).map(p => [p, 'Vorher']), ...(c.zustand.nachher.photos || []).map(p => [p, 'Nachher']), ...(u.photos || []).map(p => [p, 'Übergabe'])];
-  const zn = [['Vorher', c.zustand.vorher], ['Nachher', c.zustand.nachher], ['Übergabe', u]].filter(([, z]) => !(z.photos || []).length && z.noPhoto?.on).map(([l, z]) => `${l}: kein Foto – ${z.noPhoto.reason}`);
+  const zn = [['Vorher', c.zustand.vorher], ['Nachher', c.zustand.nachher], ['Übergabe', u]].filter(([, z]) => !(z.photos || []).length && z.noPhoto?.on).map(([l, z]) => z === u ? `Funktionsnachweis: ${z.noPhoto.reason}` : `${l}: kein Foto – ${z.noPhoto.reason}`);
   zn.forEach(t => { ensure(13, SUBU); T(t, M, y - 9, { s: 8.5, c: C.g }); y -= 13; });
   for (let i = 0; i < zs.length; i += 4) { ensure(100, SUBU); const w = (CW - 18) / 4; for (let j = 0; j < 4 && i + j < zs.length; j++) await photoBox(zs[i + j][0], M + j * (w + 6), y - 84, w, 84); y -= 92; }
   const log = [...(c.times.ende ? c.korrekturen || [] : []).map(x => `${fmtDT(x.at)} · Zeitkorrektur ${x.feld}: ${fmtT(x.von)} -> ${fmtT(x.auf)} (${x.grund})`), ...(c.nachtraege || []).map(n => `${fmtDT(n.at)} · Nachtrag: ${n.text}`)];
