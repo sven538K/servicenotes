@@ -1,0 +1,7 @@
+# Sicherheitsnetz: interne Dateien gehören nach ../privat/, nie ins öffentliche Repo
+privat/
+*Checklisten*.json
+*.xlsx
+*.pdf
+testausgabe/
+.DS_Store
