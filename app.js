@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.3.0';
+const APP_VERSION = '0.3.1';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -877,21 +877,31 @@ async function renderPdf(c, pageRef) {
   R(M, y - ih, CW, ih, C.s);
   infoCols.forEach(([h], i) => { const x = M + 12 + i * (colW + 4); T(h, x, y - 17, { b: true, s: 7, c: C.g }); infoLines[i].forEach(([t, b], j) => T(t, x, y - 31 - j * 12.5, { b, s: b ? 10.5 : 8.5 })); });
   y -= ih + 20;
-  // Anlage nach Linien
+  // Anlage nach Linien: eine Zeile pro Linie, Auffälliges direkt sichtbar
   sectionTitle(hasLines ? 'Ihre Anlage nach Linien' : 'Ihre Geräte');
   for (const g of groups) {
-    const perRow = 5, tg = 5, tw = (CW - tg * (perRow - 1)) / perRow, th = 46;
-    ensure(23 + th + 6, SUB1); lineBar(g.name, hasLines && g.name !== 'Ohne Linie' ? 'Produktionsrichtung ->' : '');
-    for (let i = 0; i < g.devs.length; i += perRow) {
-      ensure(th + 6, SUB1); const row = g.devs.slice(i, i + perRow); const w = row.length < perRow && i === 0 ? (CW - tg * (row.length - 1)) / row.length : tw;
-      row.forEach((d, j) => { const st = devStatus(c, d), x = M + j * (w + tg); R(x, y - th, w, th, C.w, STC[st] === C.y ? C.y : STC[st]); R(x, y - th, w, th, undefined, STC[st]);
-        T(d.typ || 'Gerät', x + 6, y - 13, { b: true, s: 7.8, max: w - 22 }); icon(st, x + w - 14, y - 15, 9);
-        T(d.sn, x + 6, y - 23, { s: 6.8, c: C.g, max: w - 12 });
-        T(st === 'note' ? 'Mit Hinweis' : STL[st], x + 6, y - th + 7, { s: 6.8, b: st === 'fail', c: st === 'fail' ? C.red : C.k, max: w - 30 }); T(pRef(d), x + w - 6, y - th + 7, { right: true, s: 6.8, c: C.g }); });
-      y -= th + 6;
-    }
-    y -= 6;
+    const cnt = { ok: 0, note: 0, fail: 0 }; g.devs.forEach(d => cnt[devStatus(c, d)]++);
+    const probs = g.devs.filter(d => devStatus(c, d) !== 'ok');
+    const pl = probs.map(d => [devStatus(c, d), `${d.typ} · SN ${d.sn}`, pRef(d)]);
+    const h = 26 + pl.length * 13;
+    ensure(h + 4, SUB1);
+    const worst = cnt.fail ? 'fail' : cnt.note ? 'note' : 'ok';
+    R(M, y - h, CW, h, C.s); R(M, y - h, 4, h, STC[worst]);
+    T(g.name, M + 12, y - 16, { b: true, s: 10.5, max: 110 });
+    T(`${g.devs.length} ${g.devs.length === 1 ? 'Gerät' : 'Geräte'}`, M + 130, y - 16, { s: 9, c: C.g });
+    let x = M + 200; icon('ok', x, y - 17, 8.5); x += 13; x += T(`${cnt.ok} bestanden`, x, y - 16, { s: 9 }) + 14;
+    if (cnt.note) { icon('note', x, y - 17, 8.5); x += 13; x += T(`${cnt.note} mit Hinweis`, x, y - 16, { s: 9 }) + 14; }
+    if (cnt.fail) { icon('fail', x, y - 17, 8.5); x += 13; T(`${cnt.fail} nicht bestanden`, x, y - 16, { s: 9, b: true, c: C.red }); }
+    if (!probs.length) T('Alles in Ordnung', A4[0] - M - 10, y - 16, { right: true, s: 8.5, c: C.g });
+    pl.forEach(([st, t, ref], i) => { const yy = y - 30 - i * 13; T('->', M + 130, yy, { s: 8, c: C.g }); T(t, M + 146, yy, { s: 8.5, b: true, c: st === 'fail' ? C.red : C.k, max: CW - 200 }); if (ref) T(ref.replace('S.', 'Details S.'), A4[0] - M - 10, yy, { right: true, s: 8, c: C.g }); });
+    y -= h + 4;
   }
+  // Nächste Prüfung zusammengefasst
+  const due = new Map(); devs.forEach(d => { const n = nextDue(c, d); const f = famObj(c, d.fam)?.name || d.typ || 'Geräte'; if (!due.has(n)) due.set(n, new Set()); due.get(n).add(f); });
+  const dueSorted = [...due.entries()].sort((a, b) => { const v = s => { const [m, j] = s.split('/'); return +j * 12 + +m; }; return v(a[0]) - v(b[0]); });
+  y -= 8; ensure(40, SUB1); T('NÄCHSTE PRÜFUNG', M, y - 8, { b: true, s: 7, c: C.g }); y -= 14;
+  const dueTxt = dueSorted.length === 1 ? `Alle Geräte: ${dueSorted[0][0]}` : dueSorted.map(([n, fs]) => `${n}: ${[...fs].join(', ')}`).join('   ·   ');
+  wrap(dueTxt, FB, 10, CW).forEach(l => { ensure(14, SUB1); T(l, M, y - 10, { b: true, s: 10 }); y -= 14; }); y -= 10;
   // Handlungsbedarf
   const todo = ordered.filter(d => devStatus(c, d) !== 'ok');
   ensure(60, SUB1); sectionTitle('Handlungsbedarf & Empfehlungen');
@@ -905,83 +915,91 @@ async function renderPdf(c, pageRef) {
     y -= h; page.drawLine({ start: { x: M, y: y + 4 }, end: { x: A4[0] - M, y: y + 4 }, thickness: .6, color: C.l }); y -= 4;
   }
 
-  /* ---------- Liste: Alle Geräte auf einen Blick */
-  newPage('Alle Geräte auf einen Blick'); sectionTitle('Alle Geräte auf einen Blick');
-  const cols = [['#', 20], ['Gerät', 118], ['Seriennummer', 92], ['Child-Case', 82], ['Ergebnis', 100], ['Nächste Prüfung', 70], ['Seite', 33]];
+  /* ---------- Gerätedetails: nur Auffälliges und Geräte mit erweitertem Umfang */
+  const bigDevs = ordered.filter(d => needsBigCard(c, d));
+  const SUBD = 'Gerätedetails'; let lastGroup = null;
+  const metaRow = (d, x, w) => { const items = [['LINIE', d.linie || '–'], ['CHILD-CASE', d.child || '–'], ['ABGESCHLOSSEN', fmtT(lastDone(d)) + ' Uhr'], ['NÄCHSTE PRÜFUNG', nextDue(c, d)]]; const cw = w / 4;
+    items.forEach(([l, v], i) => { T(l, x + i * cw, y, { b: true, s: 6.3, c: C.g }); T(v, x + i * cw, y - 11, { s: 8.5, b: i === 3, max: cw - 4 }); }); };
+  const cardHead = (d, st, h) => { R(M, y - h, CW, h, C.k); const nb = num.get(d.id); R(M + 8, y - h + (h - 14) / 2, 22, 14, C.y); T(nb, M + 19, y - h + (h - 14) / 2 + 4, { center: true, b: true, s: 8.5 });
+    let x = M + 38; x += T(d.typ || 'Gerät', x, y - h / 2 - 4, { b: true, s: h > 22 ? 11 : 10, c: C.w }); T(`SN ${d.sn}`, x + 8, y - h / 2 - 3.5, { s: 8.5, c: C.mid }); badge(st, A4[0] - M - 8, y - h / 2 - 7); };
+  if (bigDevs.length) { newPage(SUBD); sectionTitle('Gerätedetails'); T('Geräte mit Hinweis oder Befund sowie Geräte mit erweitertem Prüfumfang. Alle übrigen Geräte: siehe Geräteliste.', M, y - 2, { s: 8, c: C.g }); y -= 16; }
+  for (const d of bigDevs) {
+    const gName = groups.find(g => g.devs.includes(d)).name;
+    const st = devStatus(c, d); const photos = devPhotos(c, d); const steps = stepsFor(c, d);
+    const lw = photos.length ? 190 : 0, rx = M + 10 + (lw ? lw + 14 : 0), rw = A4[0] - M - 10 - rx;
+    const checkRows = Math.ceil(steps.length / 2);
+    const finding = st === 'ok' ? 'Keine Auffälligkeiten. Gerät in funktionsfähigem Zustand übergeben.' : devFinding(c, d);
+    const fLines = wrap((st === 'fail' ? 'Handlungsbedarf: ' : st === 'note' ? 'Hinweis: ' : '') + finding, F, 8.5, rw - 20);
+    const rightH = 26 + checkRows * 12.5 + 10 + fLines.length * 11 + 14;
+    const leftH = photos.length ? (photos.length > 1 ? 110 + 6 + 66 : 140) : 0;
+    const h = 24 + 10 + Math.max(leftH, rightH) + 10;
+    const gh = gName !== lastGroup ? 23 : 0;
+    if (ensure(h + gh + 10, SUBD)) lastGroup = null;
+    if (gName !== lastGroup) { lineBar(gName); lastGroup = gName; }
+    pageOf[d.id] = doc.getPageCount();
+    const top = y; R(M, y - h, CW, h, undefined, C.l); cardHead(d, st, 24); y -= 34;
+    if (photos.length) { const x0 = M + 10;
+      if (photos.length > 1) { await photoBox(photos[0], x0, y - 110, lw, 110); await photoBox(photos[1], x0, y - 182, (lw - 6) / 2, 66); if (photos[2]) await photoBox(photos[2], x0 + (lw + 6) / 2, y - 182, (lw - 6) / 2, 66);
+        if (photos.length > 3) T(`+ ${photos.length - 3} weitere Foto(s) in der Fotodokumentation`, x0, y - 192, { s: 7, c: C.g }); }
+      else await photoBox(photos[0], x0, y - 140, lw, 140); }
+    const yr = y; metaRow(d, rx, rw); y = yr - 20; page.drawLine({ start: { x: rx, y }, end: { x: rx + rw, y }, thickness: .6, color: C.l }); y -= 14;
+    const cw = rw / 2;
+    steps.forEach((s, i) => { const a = d.ans[s.id] || {}; const x = rx + (i % 2) * cw, yy = y - Math.floor(i / 2) * 12.5;
+      const ic = a.st === 'nok' ? (s.critical || (needsPassQ(c, d) && d.pass === 'nein') ? 'fail' : 'note') : 'ok';
+      icon(ic, x, yy - 2, 8); T(s.q.split(' (')[0], x + 12, yy, { s: 8, b: a.st === 'nok', max: cw - 16 }); });
+    const fy = top - h + 10; const fh = fLines.length * 11 + 10;
+    R(rx, fy, rw, fh, C.s); R(rx, fy, 3, fh, st === 'fail' ? C.red : st === 'note' ? C.y : C.k);
+    if (st === 'ok') icon('ok', rx + 9, fy + fh / 2 - 4, 8);
+    fLines.forEach((l, i) => T(l, rx + (st === 'ok' ? 22 : 10), fy + fh - 13 - i * 11, { s: 8.5 }));
+    y = top - h - 10;
+  }
+
+  /* ---------- Geräteliste (alle Geräte) */
+  const SUBL = 'Geräteliste'; newPage(SUBL); sectionTitle('Geräteliste');
+  const cols = [['#', 20], ['Gerät', 118], ['Seriennummer', 92], ['Child-Case', 82], ['Ergebnis', 100], ['Nächste Prüfung', 70], ['Details', 33]];
   const head = () => { R(M, y - 16, CW, 16, C.k); let x = M + 5; cols.forEach(([h, w], i) => { if (i === cols.length - 1) T(h, M + CW - 5, y - 11, { right: true, b: true, s: 7.5, c: C.w }); else T(h, x, y - 11, { b: true, s: 7.5, c: C.w }); x += w; }); y -= 16; };
   head();
   for (const g of groups) {
-    if (ensure(36, 'Alle Geräte auf einen Blick')) head();
+    if (ensure(36, SUBL)) head();
     T(g.name, M + 5, y - 13, { b: true, s: 8.5 }); R(M, y - 18, CW, 1.5, C.y); y -= 20;
     g.devs.forEach((d, i) => {
-      if (ensure(15, 'Alle Geräte auf einen Blick')) head();
-      const st = devStatus(c, d); if (i % 2) R(M, y - 15, CW, 15, C.s);
-      const vals = [num.get(d.id), d.typ, d.sn, d.child || '–', null, nextDue(c, d), pRef(d).replace('S. ', '')]; let x = M + 5;
+      if (ensure(15, SUBL)) head();
+      const st = devStatus(c, d); if (st !== 'ok') R(M, y - 15, CW, 15, st === 'fail' ? hex('#FBE7EA') : hex('#FFF4D6')); else if (i % 2) R(M, y - 15, CW, 15, C.s);
+      const vals = [num.get(d.id), d.typ, d.sn, d.child || '–', null, nextDue(c, d), pRef(d)]; let x = M + 5;
       cols.forEach(([, w], j) => { const yy = y - 10.5;
         if (j === 4) { icon(st, x, yy - 1, 7.5); T(STL[st], x + 11, yy, { s: 8, b: st === 'fail', c: st === 'fail' ? C.red : C.k }); }
-        else if (j === cols.length - 1) T(vals[j], M + CW - 5, yy, { right: true, s: 8 });
+        else if (j === cols.length - 1) T(vals[j], M + CW - 5, yy, { right: true, s: 8, c: C.g });
         else T(vals[j], x, yy, { s: 8, b: j === 1, c: j === 0 || j === 3 ? C.g : C.k, max: w - 6 }); x += w; });
       y -= 15; page.drawLine({ start: { x: M, y }, end: { x: A4[0] - M, y }, thickness: .4, color: C.l });
     });
     y -= 6;
   }
-  y -= 6; ensure(14, 'Alle Geräte auf einen Blick'); T('Messwerte und Prüfmittel stehen in den Kalibrier-Zertifikaten der jeweiligen Geräte.', M, y - 8, { s: 7.5, c: C.g }); y -= 16;
+  y -= 6; ensure(14, SUBL); T('Messwerte und Prüfmittel stehen in den Kalibrier-Zertifikaten der jeweiligen Geräte.', M, y - 8, { s: 7.5, c: C.g }); y -= 16;
 
-  /* ---------- Gerätekarten */
-  const SUBD = 'Gerätedetails'; newPage(SUBD); let lastGroup = null;
-  const metaRow = (d, x, w) => { const items = [['LINIE', d.linie || '–'], ['CHILD-CASE', d.child || '–'], ['ABGESCHLOSSEN', fmtT(lastDone(d)) + ' Uhr'], ['NÄCHSTE PRÜFUNG', nextDue(c, d)]]; const cw = w / 4;
-    items.forEach(([l, v], i) => { T(l, x + i * cw, y, { b: true, s: 6.3, c: C.g }); T(v, x + i * cw, y - 11, { s: 8.5, b: i === 3, max: cw - 4 }); }); };
-  const cardHead = (d, st, h) => { R(M, y - h, CW, h, C.k); const nb = num.get(d.id); R(M + 8, y - h + (h - 14) / 2, 22, 14, C.y); T(nb, M + 19, y - h + (h - 14) / 2 + 4, { center: true, b: true, s: 8.5 });
-    let x = M + 38; x += T(d.typ || 'Gerät', x, y - h / 2 - 4, { b: true, s: h > 22 ? 11 : 10, c: C.w }); T(`SN ${d.sn}`, x + 8, y - h / 2 - 3.5, { s: 8.5, c: C.mid }); badge(st, A4[0] - M - 8, y - h / 2 - 7); };
-
-  for (const g of groups) {
-    for (const d of g.devs) {
-      const st = devStatus(c, d); const big = needsBigCard(c, d); const photos = devPhotos(c, d); const steps = stepsFor(c, d);
-      if (big) {
-        const lw = photos.length ? 190 : 0, rx = M + 10 + (lw ? lw + 14 : 0), rw = A4[0] - M - 10 - rx;
-        const checkRows = Math.ceil(steps.length / 2);
-        const finding = st === 'ok' ? 'Keine Auffälligkeiten. Gerät in funktionsfähigem Zustand übergeben.' : devFinding(c, d);
-        const fLines = wrap((st === 'fail' ? 'Handlungsbedarf: ' : st === 'note' ? 'Hinweis: ' : '') + finding, F, 8.5, rw - 20);
-        const rightH = 26 + checkRows * 12.5 + 10 + fLines.length * 11 + 14;
-        const leftH = photos.length ? (photos.length > 1 ? 110 + 6 + 66 : 140) : 0;
-        const h = 24 + 10 + Math.max(leftH, rightH) + 10;
-        const gh = g.name !== lastGroup ? 23 : 0;
-        if (ensure(h + gh + 10, SUBD)) lastGroup = null;
-        if (g.name !== lastGroup) { lineBar(g.name); lastGroup = g.name; }
-        pageOf[d.id] = doc.getPageCount();
-        const top = y; R(M, y - h, CW, h, undefined, C.l); cardHead(d, st, 24); y -= 34;
-        if (photos.length) { const x0 = M + 10;
-          if (photos.length > 1) { await photoBox(photos[0], x0, y - 110, lw, 110); await photoBox(photos[1], x0, y - 182, (lw - 6) / 2, 66); if (photos[2]) await photoBox(photos[2], x0 + (lw + 6) / 2, y - 182, (lw - 6) / 2, 66);
-            if (photos.length > 3) T(`+ ${photos.length - 3} weitere Foto(s) im Anhang`, x0, y - 192, { s: 7, c: C.g }); }
-          else await photoBox(photos[0], x0, y - 140, lw, 140); }
-        const yr = y; y = yr; metaRow(d, rx, rw); y = yr - 20; page.drawLine({ start: { x: rx, y }, end: { x: rx + rw, y }, thickness: .6, color: C.l }); y -= 14;
-        const cw = rw / 2;
-        steps.forEach((s, i) => { const a = d.ans[s.id] || {}; const x = rx + (i % 2) * cw, yy = y - Math.floor(i / 2) * 12.5;
-          const ic = a.st === 'nok' ? (s.critical || (needsPassQ(c, d) && d.pass === 'nein') ? 'fail' : 'note') : 'ok';
-          icon(ic, x, yy - 2, 8); T(s.q.split(' (')[0], x + 12, yy, { s: 8, b: a.st === 'nok', max: cw - 16 }); });
-        const fy = top - h + 10; const fh = fLines.length * 11 + 10;
-        R(rx, fy, rw, fh, C.s); R(rx, fy, 3, fh, st === 'fail' ? C.red : st === 'note' ? C.y : C.k);
-        if (st === 'ok') icon('ok', rx + 9, fy + fh / 2 - 4, 8);
-        fLines.forEach((l, i) => T(l, rx + (st === 'ok' ? 22 : 10), fy + fh - 13 - i * 11, { s: 8.5, b: false }));
-        y = top - h - 10;
-      } else {
-        const h = 24 + (photos.length ? 66 : 46); const gh = g.name !== lastGroup ? 23 : 0;
-        if (ensure(h + gh + 8, SUBD)) lastGroup = null;
-        if (g.name !== lastGroup) { lineBar(g.name); lastGroup = g.name; }
-        pageOf[d.id] = doc.getPageCount();
-        const top = y; R(M, y - h, CW, h, undefined, C.l); cardHead(d, st, 22); y -= 32;
-        const shown = photos.slice(0, 3), pw = 62, ph = 46; let x = M + 10;
-        for (const p of shown) { await photoBox(p, x, y - ph, pw, ph); x += pw + 5; }
-        const rx = M + 10 + (shown.length ? 3 * (pw + 5) + 8 : 0), rw = A4[0] - M - 10 - rx;
-        metaRow(d, rx, rw); y -= 26; icon('ok', rx, y - 2, 8); T(`Alle ${steps.length} Prüfpunkte OK · Keine Auffälligkeiten`, rx + 12, y, { s: 8.5 });
-        if (photos.length > 3) T(`+ ${photos.length - 3} Foto(s)`, rx + rw, y, { right: true, s: 7, c: C.g });
-        y = top - h - 8;
-      }
+  /* ---------- Fotodokumentation der übrigen Geräte (kompaktes Raster) */
+  const SUBF = 'Fotodokumentation';
+  const fotoItems = ordered.filter(d => !needsBigCard(c, d)).flatMap(d => devPhotos(c, d).map((p, i, a) => [p, d, i, a.length]));
+  if (fotoItems.length) {
+    y -= 8; ensure(150, SUBF); sectionTitle('Fotodokumentation');
+    T('Fotos der unauffälligen Geräte, sortiert nach Linie.', M, y - 2, { s: 8, c: C.g }); y -= 16;
+    const per = 6, gap = 6, fw = (CW - gap * (per - 1)) / per, fh = fw * 0.75, rowH = fh + 22;
+    let lastG = null, col = 0;
+    for (const [pid, d, i, n] of fotoItems) {
+      const gName = groups.find(g => g.devs.includes(d)).name;
+      if (gName !== lastG) { if (col) { y -= rowH; col = 0; } ensure(23 + rowH, SUBF); lineBar(gName); lastG = gName; }
+      if (col === 0 && ensure(rowH, SUBF)) { lineBar(gName); }
+      const x = M + col * (fw + gap);
+      await photoBox(pid, x, y - fh, fw, fh);
+      T(`${num.get(d.id)} ${d.typ}`, x, y - fh - 9, { s: 6.8, b: true, max: fw });
+      T(`SN ${d.sn}${n > 1 ? ` (${i + 1}/${n})` : ''}`, x, y - fh - 17, { s: 6.3, c: C.g, max: fw });
+      if (++col === per) { col = 0; y -= rowH; }
     }
+    if (col) y -= rowH;
+    y -= 6;
   }
 
   /* ---------- Übergabe & Protokoll */
-  const SUBU = 'Übergabe & Dokumentation'; ensure(200, SUBU); sectionTitle('Übergabe & Kundenzustand');
+  const SUBU = 'Übergabe & Dokumentation'; y -= 8; ensure(200, SUBU); sectionTitle('Übergabe & Kundenzustand');
   const ul = wrap(ueSentence(c), F, 9, CW); ul.forEach(l => { ensure(13, SUBU); T(l, M, y - 9, { s: 9 }); y -= 13; }); y -= 6;
   const zs = [...(c.zustand.vorher.photos || []).map(p => [p, 'Vorher']), ...(c.zustand.nachher.photos || []).map(p => [p, 'Nachher']), ...(u.photos || []).map(p => [p, 'Übergabe'])];
   const zn = [['Vorher', c.zustand.vorher], ['Nachher', c.zustand.nachher], ['Übergabe', u]].filter(([, z]) => !(z.photos || []).length && z.noPhoto?.on).map(([l, z]) => `${l}: kein Foto – ${z.noPhoto.reason}`);
