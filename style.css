@@ -86,10 +86,7 @@ textarea.inp{min-height:84px;resize:vertical}
 .zt-e b{width:62px;font-size:19px;font-variant-numeric:tabular-nums}
 .zt-s{display:flex;align-items:center;gap:10px;margin-left:24px;padding:8px 14px;border-left:4px solid #CFCFCF;background:#F4F4F4;border-radius:0 10px 10px 0;font-size:15px}
 .zt-s.fahrt{border-color:var(--accent)} .zt-s.reise{border-color:#8A8A8A} .zt-s.arbeit{border-color:var(--dark)} .zt-s.null{background:none;color:var(--muted)}
-.ztab{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
-.ztab th{font-size:13px;color:var(--muted);text-align:right;vertical-align:bottom;padding:6px 8px}
-.ztab td{text-align:right;padding:11px 8px;border-top:1px solid var(--line)} .ztab th:first-child,.ztab td:first-child{text-align:left;padding-left:0}
-.ztab tfoot td{font-weight:700;border-top:2px solid var(--dark)}
+.zsum{display:flex;flex-wrap:wrap;gap:4px 22px;color:var(--muted);font-size:15px} .zsum b{color:var(--ink,#111);font-size:17px;font-variant-numeric:tabular-nums}
 
 /* Device list */
 .dev{display:flex;align-items:center;gap:12px;padding:10px 4px;border-bottom:1px solid var(--line);min-height:64px}

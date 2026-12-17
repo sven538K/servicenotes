@@ -316,9 +316,6 @@ function evNext(c, day) {
   if (l.e?.a === 'pause') return ['pauseEnde'];
   return { fahrt: ['anKunde', 'anHotel', 'anFlug', 'anFirma', 'anZuhause'], reise: ['startFahrt', 'anKunde', 'anHotel', 'anZuhause'], arbeit: ['endeKunde', 'pause'], '': ['startHotel', 'startFirma', 'startZuhause', 'startFahrt'] }[l.kat];
 }
-function reiseText(c) {
-  return reiseTage(c).map(d => { const r = tagCalc(c, d); return `${wtag(d)} ${dm(d)}\n` + r.p.map(x => `${x.n} ${x.t}`).join('\n') + '\n' + Object.entries(KAT).filter(([k]) => r.sum[k]).map(([k, n]) => `${n}: ${std(r.sum[k])}`).join('\n'); }).join('\n\n');
-}
 
 // Adresse und Ansprechpartner (adresse/ap = Textfelder bis v0.4)
 const addrLines = c => (c.adr ? [c.adr.str, [c.adr.plz, c.adr.ort].filter(Boolean).join(' ')] : [c.adresse]).filter(Boolean);
@@ -469,19 +466,16 @@ V.reise = () => {
   const karte = d => {
     const r = tagCalc(c, d), next = evNext(c, d);
     return `<div class="card stack"><div class="row"><h2 class="grow">${d === heute ? 'Heute · ' : ''}${wtag(d)} ${dm(d)}</h2></div>
+      ${Object.keys(KAT).some(k => r.sum[k]) ? `<div class="zsum">${Object.entries(KAT).filter(([k]) => r.sum[k]).map(([k, n]) => `<span>${n} <b>${std(r.sum[k])}</b></span>`).join('')}</div>` : ''}
       ${r.p.length ? `<div class="zt">${r.p.map(x => `${x.e ? `<button class="zt-e" data-act="evEdit" data-d="${d}" data-id="${esc(x.e.id)}"><b>${x.t}</b><span class="grow">${esc(x.n)}</span><span class="small muted">ändern</span></button>` : `<div class="zt-e"><b>${x.t}</b><span class="grow">Weiter vom Vortag</span></div>`}
         ${x.bis ? `<div class="zt-s ${x.kat || 'null'}"><span class="grow">${x.kat ? KAT[x.kat] : 'zählt nicht'}</span>${x.kat ? `<b>${std(x.min)}</b>` : ''}</div>` : ''}`).join('')}${c.reise.tage[d]?.ueber && r.p[r.p.length - 1].kat ? `<div class="zt-e"><b>24:00</b><span class="grow">Geht am nächsten Tag weiter</span><button class="btn ghost small" data-act="ueber" data-d="${d}">aufheben</button></div>` : ''}</div>` : ''}
       ${c.reise?.tage?.[d]?.ueber ? '' : `<div class="field">${r.p.length ? 'Als Nächstes' : 'Womit geht der Tag los?'}<div class="chips">${next.map((a, i) => `<button class="chip ${i === 0 && (r.offen || !r.p.length) ? 'on' : ''}" data-act="evAdd" data-d="${d}" data-a="${a}">${EV[a][0]}</button>`).join('')}<button class="chip" data-act="evAdd" data-d="${d}" data-a="">Anderes …</button></div></div>`}
       ${r.offen && d !== heute ? `<div class="lockinfo" style="background:var(--warnbg);color:var(--warnfg)">${ICON.warn}<span class="grow">Der Tag hat noch kein Ende. Die Zeit nach ${r.p[r.p.length - 1].t} zählt noch nicht.</span></div>` : ''}
       ${r.offen ? `<button class="btn ghost small" data-act="ueber" data-d="${d}">Geht über Mitternacht weiter (z. B. Nachtflug)</button>` : ''}</div>`;
   };
-  const ges = { fahrt: 0, reise: 0, arbeit: 0 };
-  const zeilen = tage.map(d => { const { sum } = tagCalc(c, d); Object.keys(ges).forEach(k => ges[k] += sum[k]); return `<tr><td>${wtag(d)} ${dm(d)}</td>${Object.keys(KAT).map(k => `<td>${sum[k] ? std(sum[k]) : '–'}</td>`).join('')}</tr>`; }).join('');
   return topbar('Zeiten · ' + (c.kunde || 'Einsatz'), ui.tab === 'zeiten' ? 'home' : 'case') + `<main class="wrap">
     <div class="small muted">Nur für deinen Reisebericht. Steht nie im Kundenbericht und lässt sich auch nach dem Abschluss noch ändern.</div>
     ${karte(zeigen.includes(heute) ? heute : zeigen[0])}
-    ${tage.length ? `<div class="card stack"><h2>Stunden zum Abschreiben</h2><table class="ztab"><thead><tr><th>Tag</th>${Object.values(KAT).map(n => `<th>${n}</th>`).join('')}</tr></thead><tbody>${zeilen}</tbody><tfoot><tr><td>Gesamt</td>${Object.keys(KAT).map(k => `<td>${std(ges[k])}</td>`).join('')}</tr></tfoot></table>
-      <pre id="zt-text" hidden>${esc(reiseText(c))}</pre><button class="btn sec" data-act="copy" data-target="zt-text">${ICON.copy} Alles als Text kopieren</button></div>` : ''}
     ${zeigen.filter(d => d !== heute).map(karte).join('')}
     <button class="btn sec" data-act="tagAdd">+ Anderer Tag</button></main>`;
 };
