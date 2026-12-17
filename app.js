@@ -415,8 +415,11 @@ function ctxObj(ctx) {
 /* ------------------------------------------------------------ Views */
 // Hauptseiten haben links das Menü, Einsatz-Seiten einen Zurück-Knopf (zurück zur zuletzt benutzten Hauptseite)
 const TABS = { home: ['Übersicht', 'plan'], erledigt: ['Erledigt', 'done'], zeiten: ['Zeiten', 'clock'], kunden: ['Kunden', 'people'], settings: ['Einstellungen', 'gear'] };
-const topbar = (title, back) => `<header class="top">${back ? `<button class="back" data-act="go" data-view="${back === 'home' ? ui.tab : back}">‹ Zurück</button>` : ''}<div class="title">${esc(title)}</div><div class="net ${navigator.onLine ? 'on' : ''}"><i></i><span>${navigator.onLine ? 'Online' : 'Offline'}</span></div></header>`;
-const shell = html => topbar('ServiceNotes') + `<div class="shell"><nav class="side">${Object.entries(TABS).map(([k, [n, i]]) => `<button class="${ui.view === k ? 'on' : ''}" data-act="go" data-view="${k}">${ICON[i]}<span>${n}</span></button>`).join('')}</nav><main class="wrap">${html}</main></div>`;
+const topbar = (title, back) => `<header class="top">${back ? `<button class="back" data-act="go" data-view="${back === 'home' ? ui.tab : back}">‹ Zurück</button>` : ''}<div class="title">${esc(title)}</div>${netz()}</header>`;
+// Firmenlogo (optional) steckt in der privaten Checklisten-Datei, nie im öffentlichen Code. Nur Anzeige in der App, nicht im Bericht.
+const logo = () => /^data:image\/(png|jpeg);base64,[\w+/=]+$/.test(CHECKLIST.logo || '') ? `<img src="${CHECKLIST.logo}" alt="${esc(CHECKLIST.name)}">` : 'ServiceNotes';
+const netz = () => `<div class="net ${navigator.onLine ? 'on' : ''}"><i></i><span>${navigator.onLine ? 'Online' : 'Offline'}</span></div>`;
+const shell = html => `<header class="top"><div class="brand">${logo()}</div>${netz()}</header>` + `<div class="shell"><nav class="side">${Object.entries(TABS).map(([k, [n, i]]) => `<button class="${ui.view === k ? 'on' : ''}" data-act="go" data-view="${k}">${ICON[i]}<span>${n}</span></button>`).join('')}</nav><main class="wrap">${html}</main></div>`;
 const V = {};
 
 function caseCard(c) {
@@ -816,7 +819,7 @@ const ACT = {
   newCase(ds) { const k = ds.id && kundenListe().find(k => k.list[0].id === ds.id); ui.prefill = k ? { kunde: k.kunde, land: k.land, adr: k.adr, kontakt: k.kontakt, resp: k.resp } : null; go('newcase'); },
   async createCase() {
     const f = readForm();
-    const c = { v: 2, id: uid(), createdAt: Date.now(), ...f, checklist: clone(CHECKLIST), times: {}, zustand: { vorher: {}, nachher: {} }, devices: [], ue: {}, closed: null, korrekturen: [], nachtraege: [], intervals: loadIntervals(f.kunde, f.art) };
+    const c = { v: 2, id: uid(), createdAt: Date.now(), ...f, checklist: clone({ ...CHECKLIST, logo: undefined }), times: {}, zustand: { vorher: {}, nachher: {} }, devices: [], ue: {}, closed: null, korrekturen: [], nachtraege: [], intervals: loadIntervals(f.kunde, f.art) };
     cases.push(c); await save(c, true); ui.caseId = c.id; ui.search = ''; ui.filter = 'alle'; go('case');
   },
   async saveCase() {
