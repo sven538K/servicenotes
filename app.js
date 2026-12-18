@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.8.0';
+const APP_VERSION = '0.8.1';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -224,7 +224,6 @@ async function applyRestore({ zip, j }, plan) {
   cases = [...cases.filter(c => !put.some(n => n.id === c.id)), ...put];
   // Einstellungen nur ergänzen, nichts auf diesem Gerät überschreiben
   ['name', 'firma'].forEach(k => { if (!settings[k] && j.settings?.[k]) settings[k] = String(j.settings[k]); });
-  const jf = j.settings?.felder; if (!settings.felder && Array.isArray(jf)) settings.felder = jf.filter(f => f?.id && f.n && f.k in WIRKUNG).map(f => ({ id: String(f.id), n: String(f.n), k: f.k }));
   localStorage.setItem('sn-settings', JSON.stringify(settings));
   let iv = {}; try { iv = JSON.parse(localStorage.getItem('sn-intervals') || '{}'); } catch { }
   localStorage.setItem('sn-intervals', JSON.stringify({ ...(j.intervals || {}), ...iv }));
@@ -314,10 +313,12 @@ const EV = {
 };
 // Was ein Feld bewirkt. „pause“ merkt sich die Zeitart davor, „weiter“ setzt sie fort
 const WIRKUNG = { ...KAT, '': 'Zählt nicht', pause: 'Pause (zählt nicht)', weiter: 'Weiter wie vor der Pause' };
-// Felder zum Antippen: frei anpassbar (settings.felder), sonst der Standard oben
+// Felder zum Antippen: für alle einheitlich fest (v0.8.1). Frühere eigene Felder (settings.felder, v0.7) werden ignoriert, alte Einträge behalten ihren Namen
 const FREI = { id: 'frei', n: 'Anderes', k: 'reise' };
+// Alle Felder stehen immer da, in festen Reihen (Start, Ankunft, Rest); der wahrscheinlich nächste ist markiert
+const FELD_REIHEN = [['startZuhause', 'startFirma', 'startHotel', 'startFahrt'], ['anFlug', 'anBahn', 'anKunde', 'anHotel', 'anFirma', 'anZuhause'], ['endeKunde', 'pause', 'pauseEnde']];
 const stdFelder = () => Object.entries(EV).map(([id, [n, k]]) => ({ id, n, k }));
-const felder = () => settings.felder || stdFelder();
+const felder = () => stdFelder();
 const feldOf = id => felder().find(f => f.id === id) || FREI;
 const evName = e => e.a === 'frei' && e.txt ? e.txt : e.n ?? EV[e.a]?.[0] ?? FREI.n;
 const evWirkung = e => e.k ?? EV[e.a]?.[1] ?? FREI.k;
@@ -523,12 +524,12 @@ V.reise = () => {
       ${r.p.length ? `<div class="zt">${r.p.map(x => { const dauer = x.bis ? `<span class="zt-s ${x.kat || 'null'}">${x.kat ? `${KAT[x.kat]} <b>${std(x.min)}</b>` : 'zählt nicht'}</span>` : '';
         return x.e ? `<button class="zt-e" data-act="evEdit" data-d="${d}" data-id="${esc(x.e.id)}"><b>${x.t}</b><span class="grow">${esc(x.n)}</span>${dauer}<span class="pfeil">›</span></button>` : `<div class="zt-e"><b>${x.t}</b><span class="grow">Weiter vom Vortag</span>${dauer}</div>`; }).join('')}${ueber && letzte.kat ? `<div class="zt-e"><b>24:00</b><span class="grow">Geht am nächsten Tag weiter</span><button class="btn ghost" data-act="ueber" data-d="${d}">aufheben</button></div>` : ''}</div>` : ''}
       ${r.offen && d !== heute ? `<div class="lockinfo warnbox">${ICON.warn}<span class="grow">Der Tag hat noch kein Ende. Die Zeit nach ${letzte.t} zählt noch nicht.</span></div>` : ''}
-      ${ueber ? '' : vorschlag ? `<div class="field">${r.p.length ? 'Als Nächstes' : 'Womit geht der Tag los?'}<div class="chips">${next.map((f, i) => chip(f.id, esc(f.n), i === 0 && (r.offen || !r.p.length))).join('')}${chip('', 'Anderes …')}${r.offen ? `<button class="chip" data-act="ueber" data-d="${d}">Über Mitternacht</button>` : ''}</div></div>` : `<div class="chips">${chip('', '+ Eintrag')}</div>`}</div>`;
+      ${ueber ? '' : `<div class="field">${!vorschlag ? 'Eintrag nachtragen' : r.p.length ? 'Als Nächstes' : 'Womit geht der Tag los?'}${FELD_REIHEN.map(ids => `<div class="chips">${ids.map(id => chip(id, esc(EV[id][0]), vorschlag && next[0]?.id === id)).join('')}</div>`).join('')}<div class="chips">${chip('', 'Anderes …')}${r.offen ? `<button class="chip" data-act="ueber" data-d="${d}">Über Mitternacht</button>` : ''}</div></div>`}</div>`;
   };
   const imEinsatz = ui.tab !== 'zeiten';
   return topbar(imEinsatz ? c.kunde || c.parent || 'Einsatz' : 'Zeiten · ' + (c.kunde || c.parent || 'Einsatz'), 'home') + `<main class="wrap">
     ${imEinsatz ? caseTabs(c, 'reise') : ''}
-    <div class="row"><div class="small muted grow">Nur für deinen Reisebericht, nie im Kundenbericht. Auch nach dem Abschluss änderbar.</div><button class="btn sec" data-act="felder">Felder anpassen</button><button class="btn sec" data-act="tagAdd">+ Anderer Tag</button></div>
+    <div class="row"><div class="small muted grow">Nur für deinen Reisebericht, nie im Kundenbericht. Auch nach dem Abschluss änderbar.</div><button class="btn sec" data-act="tagAdd">+ Anderer Tag</button></div>
     ${pg('reise', karte(heute) + zeigen.filter(d => d !== heute).map(karte).join(''), 'cols oben')}</main>${imEinsatz ? caseBar(c) : ''}`;
 };
 
@@ -543,14 +544,6 @@ function kundenListe() {
     return o;
   }).sort((a, b) => a.kunde.localeCompare(b.kunde, 'de'));
 }
-V.felder = () => {
-  const F = felder();
-  return topbar('Felder für Zeiten', ui.feldVon || 'settings') + `<main class="wrap">
-    <div class="row"><div class="small muted grow">Antippen zum Ändern oder Löschen. Was oben steht, wird zuerst vorgeschlagen. Schon eingetragene Zeiten bleiben, wie sie sind.</div></div>
-    <div class="voll"><div class="card stack fill">${F.length ? pg('felder', F.map((f, i) => `<div class="dev"><div class="main" data-act="feldEdit" data-id="${esc(f.id)}"><div class="sn">${esc(f.n)}</div><div class="meta">${WIRKUNG[f.k]}</div></div>
-      <button class="btn sec eck" data-act="feldMove" data-id="${esc(f.id)}" data-d="-1" aria-label="nach oben" ${i ? '' : 'disabled'}>↑</button><button class="btn sec eck" data-act="feldMove" data-id="${esc(f.id)}" data-d="1" aria-label="nach unten" ${i < F.length - 1 ? '' : 'disabled'}>↓</button></div>`).join('')) : '<div class="muted">Noch keine Felder. Leg dir unten dein erstes an.</div>'}</div></div></main>
-  <div class="bar">${settings.felder ? '<button class="btn ghost" data-act="feldStd">Standard wiederherstellen</button>' : ''}<span class="grow"></span><button class="btn pri" data-act="feldEdit">+ Feld</button></div>`;
-};
 V.kunden = () => {
   const all = kundenListe(), list = all.filter(k => hit(k.kunde, ...addrLines(k), k.land, k.kontakt?.name, k.resp?.name));
   return shell(`<div><h1>Kunden</h1><div class="small muted">Entsteht automatisch aus deinen Einsätzen.</div></div>
@@ -577,8 +570,7 @@ V.settings = () => { const cl = CHECKLIST; return shell(`<h1>Einstellungen</h1>
     <div class="card stack"><div class="lbl">Bericht</div>
       <label class="field">Dein Name (steht im Bericht)<input class="inp" data-bind="set.name" value="${esc(settings.name)}" placeholder="Vorname Nachname"></label>
       <label class="field">Firma<input class="inp" data-bind="set.firma" value="${esc(settings.firma)}" placeholder="Firmenname"></label>
-    </div>
-    <div class="card row"><div class="lbl grow">Felder für Zeiten</div><button class="btn sec" data-act="felder">Felder anpassen</button></div></div></div>
+    </div></div></div>
     <div class="muted small">ServiceNotes Version ${APP_VERSION} · Alles bleibt auf diesem Gerät.</div>`);
 };
 
@@ -883,7 +875,6 @@ const opt = (k, n, sel) => `<option value="${esc(k)}" ${k === sel ? 'selected' :
 // alt = Eintrag, dessen Feld es so nicht mehr gibt: bleibt wählbar, damit beim Ändern der Uhrzeit nichts verloren geht
 const evOpts = (sel, alt) => (alt ? opt('alt', alt, 'alt') : '') + [...felder(), { ...FREI, n: 'Anderes (eigener Text)' }].map(f => opt(f.id, f.n, alt ? '' : sel)).join('');
 const evNeu = (id, t) => { const f = feldOf(id); return { a: f.id, n: f.n, k: f.k, t }; };
-function saveFelder(F, msg) { if (F) settings.felder = F; else delete settings.felder; localStorage.setItem('sn-settings', JSON.stringify(settings)); markDirty(); render(); if (msg) toast(msg); }
 function evPush(c, day, e) { c.reise = c.reise || { tage: {} }; const t = c.reise.tage[day] = c.reise.tage[day] || { e: [] }; t.e.push({ id: uid(), ...e }); }
 // Liefert { a, t, kat?, txt? }, 'del' oder null. nurZeit: Ereignis steht schon fest
 async function evModal(titel, e, nurZeit, loeschen) {
@@ -951,26 +942,6 @@ const ACT = {
     await save(c, true); go('case'); toast('Gespeichert');
   },
   openZeiten(ds) { ui.caseId = ds.id; go('reise'); },
-  felder() { ui.feldVon = ui.view; go('felder'); },
-  async feldEdit(ds) {
-    const F = clone(felder()), f = F.find(x => x.id === ds.id);
-    const r = await modal(`<h2>${f ? 'Feld ändern' : 'Neues Feld'}</h2>
-      <label class="field">Name (Pflicht)<input class="inp" name="n" maxlength="40" value="${esc(f?.n)}" placeholder="z. B. Ankunft Werkstatt" autocomplete="off"></label>
-      <label class="field">Zeit danach zählt als<select class="inp" name="k">${Object.entries(WIRKUNG).map(([k, n]) => opt(k, n, f ? f.k : 'fahrt')).join('')}</select></label>
-      <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok" data-req="n">${f ? 'Speichern' : 'Anlegen'}</button></div>
-      ${f ? '<button class="btn ghost bad-l" data-m="del">Feld löschen</button>' : ''}`);
-    if (!r) return; const n = r.n.trim();
-    if (r.action === 'del') return saveFelder(F.filter(x => x !== f), `„${f.n}“ gelöscht`);
-    if (F.some(x => x !== f && x.n.toLowerCase() === n.toLowerCase())) { toast('Ein Feld mit diesem Namen gibt es schon'); return; }
-    if (f) Object.assign(f, { n, k: r.k }); else F.push({ id: 'f' + uid(), n, k: r.k });
-    saveFelder(F, f ? 'Gespeichert' : `„${n}“ angelegt`);
-  },
-  feldMove(ds) { const F = clone(felder()), i = F.findIndex(f => f.id === ds.id), j = i + +ds.d; if (i < 0 || !F[j]) return; [F[i], F[j]] = [F[j], F[i]]; saveFelder(F); },
-  async feldStd() {
-    const r = await modal(`<h2>Standard wiederherstellen?</h2><div>Deine eigenen Felder und Änderungen gehen verloren. Schon eingetragene Zeiten bleiben, wie sie sind.</div>
-      <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok">Wiederherstellen</button></div>`);
-    if (r) saveFelder(null, 'Standard wiederhergestellt');
-  },
   async evAdd(ds) {
     // Heute: ein Tipp stempelt sofort. Andere Tage und „Anderes“: Uhrzeit abfragen.
     if (ds.a && ds.d === today()) { evPush(cur(), ds.d, evNeu(ds.a, fmtT(Date.now()))); saveReise(); render(); return; }
