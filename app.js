@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.8.5';
+const APP_VERSION = '0.8.6';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -486,6 +486,8 @@ function caseCard(c) {
   const info = [ortOf(c), ARTEN[c.art].name, ph === 'run' && n ? `${done}/${n} Geräte` : n ? nOf(n, 'Gerät', 'Geräte') : '', ph === 'plan' && c.von ? terminTxt(c) : ''].filter(Boolean).map(esc).join(' · ');
   return `<div class="card case" data-act="open" data-hold="caseMenu" data-id="${c.id}"><div class="main"><b>${esc(c.kunde || c.parent || 'Kunde noch offen')}</b><div class="small muted">${info}</div><div class="small muted">${esc(!c.kunde && c.parent ? 'Firma noch offen' : c.parent || 'ohne Parent-Case')}</div></div>${st}</div>`;
 }
+// Leere Seite: großes graues Symbol und ein kurzes Wort, mittig (Variante A, Sven 18.12.2026)
+const leer = (icon, txt) => `<div class="leer">${ICON[icon].replace(/width="\d+" height="\d+"/, 'width="56" height="56"')}<div>${txt}</div></div>`;
 const secHead = (t, cls = '') => `<h2 class="sechead ${cls}">${t}</h2>`;
 
 // Übersicht: nur was läuft und was ansteht. Erledigtes liegt unter „Erledigt“.
@@ -500,7 +502,7 @@ V.home = () => {
     ${bkBanner()}
     ${run.length || plan.length || old.length ? pg('home', (run.length ? secHead('In Bearbeitung') + run.map(caseCard).join('') : '')
       + [...groups].map(([k, l]) => secHead(esc(k), k.startsWith('Termin') ? 'late' : '') + l.map(caseCard).join('')).join('') + old.map(caseCard).join('') + (run.length || plan.length ? '<div class="small muted tipp">Zum Löschen lange auf einen Einsatz drücken.</div>' : ''), 'cols')
-    : '<div class="card muted">Leer</div>'}`);
+    : leer('plan', 'Nichts geplant')}`);
 };
 
 const searchBox = ph => `<div class="search">${ICON.search}<input placeholder="${ph}" data-bind="search" value="${esc(ui.search)}"></div>`;
@@ -512,7 +514,7 @@ const fertigListe = (view, archiv) => {
   let y = 0;
   return shell(`<div><h1>${archiv ? 'Archiv' : 'Erledigt'}</h1><div class="small muted">${nOf(all.length, archiv ? 'archivierter Einsatz' : 'abgeschlossener Einsatz', archiv ? 'archivierte Einsätze' : 'abgeschlossene Einsätze')}${all.length ? ' · Lange drücken zum ' + (archiv ? 'Zurückholen oder Löschen' : 'Archivieren oder Löschen') : ''}</div></div>
     ${all.length ? searchBox('Kunde, Case oder Seriennummer') : ''}
-    ${pg(view, list.map(c => { const j = new Date(c.closed.at).getFullYear(); const h = j !== y ? secHead(j) : ''; y = j; return h + caseCard(c); }).join('') || `<div class="card muted">${all.length ? 'Keine Treffer.' : 'Leer'}</div>`, 'cols')}`);
+    ${!all.length ? (archiv ? leer('box', 'Archiv leer') : leer('done', 'Noch nichts erledigt')) : pg(view, list.map(c => { const j = new Date(c.closed.at).getFullYear(); const h = j !== y ? secHead(j) : ''; y = j; return h + caseCard(c); }).join('') || '<div class="card muted">Keine Treffer.</div>', 'cols')}`);
 };
 V.erledigt = () => fertigListe('erledigt', false);
 V.archiv = () => fertigListe('archiv', true);
@@ -521,7 +523,7 @@ V.zeiten = () => {
   const rang = { run: 0, plan: 1, done: 2 };
   const list = cases.filter(c => c.v === 2 && (phase(c) !== 'done' || hasReise(c))).sort((a, b) => rang[phase(a)] - rang[phase(b)] || (phase(a) === 'plan' ? (terminKey(a) < terminKey(b) ? -1 : 1) : stand(b) - stand(a)));
   return shell(`<div><h1>Zeiten</h1><div class="small muted">Nur für deinen Reisebericht. Steht nie im Kundenbericht.</div></div>
-    ${pg('zeiten', list.map(c => { const t = reiseTage(c); return `<div class="card case" data-act="openZeiten" data-id="${c.id}"><div class="main"><b>${esc(c.kunde || c.parent || 'Kunde noch offen')}</b><div class="small muted">${t.length ? `${dm(t[0])}${t.length > 1 ? '–' + dm(t[t.length - 1]) : ''} · ${nOf(t.length, 'Tag', 'Tage')}` : 'Noch keine Zeiten'} · ${esc(c.parent || 'ohne Parent-Case')}</div></div>${phase(c) === 'run' ? '<span class="badge b-run">In Arbeit</span>' : phase(c) === 'plan' ? `<span class="badge b-open">${c.woche ? kwName(c.woche) : 'Geplant'}</span>` : '<span class="badge b-ok">Erledigt</span>'}</div>`; }).join('') || '<div class="card muted">Zeiten gehören immer zu einem Einsatz. Leg zuerst einen an.</div>', 'cols')}`);
+    ${pg('zeiten', list.map(c => { const t = reiseTage(c); return `<div class="card case" data-act="openZeiten" data-id="${c.id}"><div class="main"><b>${esc(c.kunde || c.parent || 'Kunde noch offen')}</b><div class="small muted">${t.length ? `${dm(t[0])}${t.length > 1 ? '–' + dm(t[t.length - 1]) : ''} · ${nOf(t.length, 'Tag', 'Tage')}` : 'Noch keine Zeiten'} · ${esc(c.parent || 'ohne Parent-Case')}</div></div>${phase(c) === 'run' ? '<span class="badge b-run">In Arbeit</span>' : phase(c) === 'plan' ? `<span class="badge b-open">${c.woche ? kwName(c.woche) : 'Geplant'}</span>` : '<span class="badge b-ok">Erledigt</span>'}</div>`; }).join('') || leer('clock', 'Keine Zeiten'), 'cols')}`);
 };
 V.reise = () => {
   const c = cur(), heute = today(), tage = reiseTage(c), zeigen = [...new Set([heute, ...tage])].sort().reverse();
@@ -559,7 +561,7 @@ V.kunden = () => {
   const all = kundenListe(), list = all.filter(k => hit(k.kunde, ...addrLines(k), k.land, k.kontakt?.name, k.resp?.name));
   return shell(`<div><h1>Kunden</h1><div class="small muted">Entsteht automatisch aus deinen Einsätzen.</div></div>
     ${all.length ? searchBox('Kunde, Ort oder Ansprechpartner') : ''}
-    ${pg('kunden', list.map(k => `<div class="card case" data-act="openKunde" data-k="${esc(k.kunde.trim().toLowerCase())}"><div class="main"><b>${esc(k.kunde)}</b><div class="small muted">${[...addrLines(k), k.land].filter(Boolean).map(esc).join(', ') || 'Noch keine Adresse'}</div><div class="small muted">${nOf(k.list.length, 'Einsatz', 'Einsätze')}</div></div><span class="pfeil">›</span></div>`).join('') || `<div class="card muted">${all.length ? 'Keine Treffer.' : 'Sobald du einen Einsatz mit Kundennamen anlegst, steht der Kunde hier.'}</div>`, 'cols')}`);
+    ${pg('kunden', list.map(k => `<div class="card case" data-act="openKunde" data-k="${esc(k.kunde.trim().toLowerCase())}"><div class="main"><b>${esc(k.kunde)}</b><div class="small muted">${[...addrLines(k), k.land].filter(Boolean).map(esc).join(', ') || 'Noch keine Adresse'}</div><div class="small muted">${nOf(k.list.length, 'Einsatz', 'Einsätze')}</div></div><span class="pfeil">›</span></div>`).join('') || (all.length ? '<div class="card muted">Keine Treffer.</div>' : leer('people', 'Noch keine Kunden')), 'cols')}`);
 };
 const curKunde = () => kundenListe().find(k => k.kunde.trim().toLowerCase() === ui.kunde);
 V.kunde = () => {

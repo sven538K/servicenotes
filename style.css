@@ -257,3 +257,7 @@ textarea.inp{height:auto;min-height:84px;padding:11px 14px;resize:none}
 @media (max-width:600px){ .sb.nok{display:flex} .grid-ort{grid-template-columns:repeat(2,minmax(0,1fr))} .pg.devs{grid-template-columns:minmax(0,1fr)} .bar{flex-wrap:wrap} }
 /* Übergabe-Check quer: Auswahl in einer Zeile, damit nichts scrollt */
 @media (orientation: landscape) { .ue .chip { padding-inline: 12px; } }
+/* Leere Seite (Variante A): Symbol + kurzes Wort, mittig im freien Platz */
+.leer{flex:1;min-height:240px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:var(--muted);font-size:17px}
+.leer svg{color:#BDBDBD}
+.pg:has(> .leer){display:flex;flex-direction:column}
