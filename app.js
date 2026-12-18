@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.8.1';
+const APP_VERSION = '0.8.3';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -304,11 +304,12 @@ const phase = c => c.closed?.at ? 'done' : startOf(c) || hasReise(c) ? 'run' : '
    c.reise.tage['JJJJ-MM-TT'] = { e: [{ id, a: Feld-ID, n: Name, k: Wirkung, t: 'HH:MM', kat?: abweichende Zeitart, txt? }], ueber?: true }
    Name und Wirkung stehen im Eintrag selbst: Felder ändern oder löschen lässt alte Einträge unberührt (ohne n/k: Einträge bis v0.6).
    Jedes Ereignis bestimmt, als was die Zeit DANACH zählt, bis zum nächsten Ereignis. */
-const KAT = { fahrt: 'Reisezeit Fahrzeugführer', reise: 'Reisezeit', arbeit: 'Arbeit extern' };
+// Namen genau wie beim Zeitenbuchen in der Firma (7010 Reisezeit, 7020 Reisezeit PKW Fahrzeugführer, 7030 Arbeitszeit extern)
+const KAT = { fahrt: 'Reisezeit PKW Fahrzeugführer', reise: 'Reisezeit', arbeit: 'Arbeitszeit extern' };
 const EV = {
   startFirma: ['Start Firma', 'fahrt'], startZuhause: ['Start Zuhause', 'fahrt'], startHotel: ['Start Hotel', 'fahrt'], startFahrt: ['Start Fahren', 'fahrt'],
   anKunde: ['Ankunft Kunde', 'arbeit'], endeKunde: ['Ende Kunde', 'fahrt'],
-  anHotel: ['Ankunft Hotel', ''], anFlug: ['Ankunft Flughafen', 'reise'], anBahn: ['Ankunft Bahnhof', 'reise'], anFirma: ['Ankunft Firma', ''], anZuhause: ['Ankunft Zuhause', ''],
+  anHotel: ['Ankunft Hotel', ''], anFlug: ['Ankunft Flughafen', 'reise'], landung: ['Landung', 'fahrt'], anBahn: ['Ankunft Bahnhof', 'reise'], anFirma: ['Ankunft Firma', ''], anZuhause: ['Ankunft Zuhause', ''],
   pause: ['Pause Anfang', 'pause'], pauseEnde: ['Pause Ende', 'weiter']
 };
 // Was ein Feld bewirkt. „pause“ merkt sich die Zeitart davor, „weiter“ setzt sie fort
@@ -316,8 +317,14 @@ const WIRKUNG = { ...KAT, '': 'Zählt nicht', pause: 'Pause (zählt nicht)', wei
 // Felder zum Antippen: für alle einheitlich fest (v0.8.1). Frühere eigene Felder (settings.felder, v0.7) werden ignoriert, alte Einträge behalten ihren Namen
 const FREI = { id: 'frei', n: 'Anderes', k: 'reise' };
 // Alle Felder stehen immer da, in festen Reihen (Start, Ankunft, Rest); der wahrscheinlich nächste ist markiert
-const FELD_REIHEN = [['startZuhause', 'startFirma', 'startHotel', 'startFahrt'], ['anFlug', 'anBahn', 'anKunde', 'anHotel', 'anFirma', 'anZuhause'], ['endeKunde', 'pause', 'pauseEnde']];
-const stdFelder = () => Object.entries(EV).map(([id, [n, k]]) => ({ id, n, k }));
+const FELD_REIHEN = [['startZuhause', 'startFirma', 'startHotel', 'startFahrt'], ['anFlug', 'landung', 'anKunde', 'anHotel', 'anFirma', 'anZuhause'], ['endeKunde', 'pause', 'pauseEnde']];
+// Beim Start fragt die App, womit es losgeht. Taxi = Reisezeit, selbst fahren = Fahrzeugführer (e.mit)
+const MIT = { pkw: ['Eigener PKW', 'fahrt'], firma: ['Firmen-/Mietwagen', 'fahrt'], taxi: ['Taxi', 'reise'] };
+const MIT_FELDER = ['startZuhause', 'startFirma', 'startHotel'];
+// Vorgeschlagen wird, womit du in diesem Einsatz zuletzt losgefahren bist (z. B. die ganze Woche Mietwagen)
+const mitZuletzt = c => Object.keys(c.reise?.tage || {}).sort().flatMap(d => [...c.reise.tage[d].e].sort((a, b) => a.t.localeCompare(b.t))).filter(e => MIT[e.mit]).at(-1)?.mit || 'pkw';
+const mitSetzen = (out, mit) => { if (!MIT[mit]) return out; out.mit = mit; if (MIT[mit][1] !== out.k) out.kat = MIT[mit][1]; else delete out.kat; return out; };
+const stdFelder = () => FELD_REIHEN.flat().map(id => ({ id, n: EV[id][0], k: EV[id][1] }));
 const felder = () => stdFelder();
 const feldOf = id => felder().find(f => f.id === id) || FREI;
 const evName = e => e.a === 'frei' && e.txt ? e.txt : e.n ?? EV[e.a]?.[0] ?? FREI.n;
@@ -348,7 +355,7 @@ function evNext(c, day) {
   const p = tagPunkte(c, day), l = p[p.length - 1], F = felder();
   if (l?.e && evWirkung(l.e) === 'pause') { const w = F.filter(f => f.k === 'weiter'); if (w.length) return w; }
   const ueblich = !l ? ['startFirma', 'startZuhause', 'startHotel', 'anKunde']
-    : { fahrt: ['anKunde', 'anHotel', 'anFlug', 'anFirma', 'anZuhause'], reise: ['startFahrt', 'anKunde', 'anHotel', 'anZuhause'], arbeit: ['endeKunde', 'pause'], '': ['startHotel', 'startFirma', 'startZuhause', 'startFahrt'] }[l.kat];
+    : { fahrt: ['anKunde', 'anHotel', 'anFlug', 'anFirma', 'anZuhause'], reise: ['landung', 'startFahrt', 'anKunde', 'anHotel', 'anZuhause'], arbeit: ['endeKunde', 'pause'], '': ['startHotel', 'startFirma', 'startZuhause', 'startFahrt'] }[l.kat];
   const jetzt = l?.kat || '';
   return F.filter(f => EV[f.id]?.[1] === f.k ? ueblich.includes(f.id) : f.k !== 'weiter' && (f.k === 'pause' ? '' : f.k) !== jetzt);
 }
@@ -522,9 +529,9 @@ V.reise = () => {
     return `<div class="card stack"><h2>${d === heute ? 'Heute · ' : ''}${wtag(d)} ${dm(d)}</h2>
       ${Object.keys(KAT).some(k => r.sum[k]) ? `<div class="zsum">${Object.entries(KAT).filter(([k]) => r.sum[k]).map(([k, n]) => `<span>${n} <b>${std(r.sum[k])}</b></span>`).join('')}</div>` : ''}
       ${r.p.length ? `<div class="zt">${r.p.map(x => { const dauer = x.bis ? `<span class="zt-s ${x.kat || 'null'}">${x.kat ? `${KAT[x.kat]} <b>${std(x.min)}</b>` : 'zählt nicht'}</span>` : '';
-        return x.e ? `<button class="zt-e" data-act="evEdit" data-d="${d}" data-id="${esc(x.e.id)}"><b>${x.t}</b><span class="grow">${esc(x.n)}</span>${dauer}<span class="pfeil">›</span></button>` : `<div class="zt-e"><b>${x.t}</b><span class="grow">Weiter vom Vortag</span>${dauer}</div>`; }).join('')}${ueber && letzte.kat ? `<div class="zt-e"><b>24:00</b><span class="grow">Geht am nächsten Tag weiter</span><button class="btn ghost" data-act="ueber" data-d="${d}">aufheben</button></div>` : ''}</div>` : ''}
+        return x.e ? `<button class="zt-e" data-act="evEdit" data-d="${d}" data-id="${esc(x.e.id)}"><b>${x.t}</b><span class="grow">${esc(x.n)}${MIT[x.e.mit] ? ` · ${MIT[x.e.mit][0]}` : ''}</span>${dauer}<span class="pfeil">›</span></button>` : `<div class="zt-e"><b>${x.t}</b><span class="grow">Weiter vom Vortag</span>${dauer}</div>`; }).join('')}${ueber && letzte.kat ? `<div class="zt-e"><b>24:00</b><span class="grow">Geht am nächsten Tag weiter</span><button class="btn ghost" data-act="ueber" data-d="${d}">aufheben</button></div>` : ''}</div>` : ''}
       ${r.offen && d !== heute ? `<div class="lockinfo warnbox">${ICON.warn}<span class="grow">Der Tag hat noch kein Ende. Die Zeit nach ${letzte.t} zählt noch nicht.</span></div>` : ''}
-      ${ueber ? '' : `<div class="field">${!vorschlag ? 'Eintrag nachtragen' : r.p.length ? 'Als Nächstes' : 'Womit geht der Tag los?'}${FELD_REIHEN.map(ids => `<div class="chips">${ids.map(id => chip(id, esc(EV[id][0]), vorschlag && next[0]?.id === id)).join('')}</div>`).join('')}<div class="chips">${chip('', 'Anderes …')}${r.offen ? `<button class="chip" data-act="ueber" data-d="${d}">Über Mitternacht</button>` : ''}</div></div>`}</div>`;
+      ${ueber ? '' : !vorschlag && ui.zAuf !== d ? `<div class="chips"><button class="chip" data-act="zAuf" data-d="${d}">+ Eintrag nachtragen</button></div>` : `<div class="field">${!vorschlag ? 'Eintrag nachtragen' : r.p.length ? 'Als Nächstes' : 'Womit geht der Tag los?'}${FELD_REIHEN.map(ids => `<div class="chips">${ids.map(id => chip(id, esc(EV[id][0]), vorschlag && next[0]?.id === id)).join('')}</div>`).join('')}<div class="chips">${chip('', 'Anderes …')}${r.offen ? `<button class="chip" data-act="ueber" data-d="${d}">Über Mitternacht</button>` : ''}</div></div>`}</div>`;
   };
   const imEinsatz = ui.tab !== 'zeiten';
   return topbar(imEinsatz ? c.kunde || c.parent || 'Einsatz' : 'Zeiten · ' + (c.kunde || c.parent || 'Einsatz'), 'home') + `<main class="wrap">
@@ -739,7 +746,8 @@ V.device = () => {
       ${idx !== -1 && !locked && allOkLabel ? `<button class="btn sec" data-act="allOk">${ICON.check} ${allOkLabel}</button>` : ''}</div></div></div>
     <div class="mitte">${mitte}</div><div class="card gl">${pg(`st-${d.id}-${idx}`, liste, 'sts', idx === -1 ? 0 : idx)}</div></div>`;
   const linien = [...new Set(c.devices.map(x => x.linie).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de', { numeric: true }));
-  const info = `<div class="two"><div class="card stack"><h2>Linie</h2>${locked ? `<div>${esc(d.linie || 'Keine Linie')}</div>` : `<div class="chips">${linien.map(l => `<button class="chip ${d.linie === l ? 'on' : ''}" data-act="setLinie" data-v="${esc(l)}">${esc(l)}</button>`).join('')}<button class="chip" data-act="newLinie">+ Linie</button></div>`}</div>
+  const info = `<div class="two"><div class="card stack"><h2>Linie</h2>${locked ? `<div>${esc(d.linie || 'Keine Linie')}</div>` : `<div class="chips">${linien.map(l => `<button class="chip ${d.linie === l ? 'on' : ''}" data-act="setLinie" data-v="${esc(l)}">${esc(l)}</button>`).join('')}<button class="chip ${d.linie ? '' : 'on'}" data-act="setLinie" data-v="">Keine Linie</button><button class="chip" data-act="newLinie">+ Linie</button></div>
+      ${d.linie ? `<div class="row"><span class="small muted grow">Umbenennen oder löschen gilt für alle Geräte dieser Linie.</span><button class="btn sec" data-act="editLinie">Linie bearbeiten</button></div>` : ''}`}</div>
     <div class="card stack"><h2>${ARTEN[c.art].next}</h2><div class="row"><b class="grow">${nextDue(c, d)}</b>${ivSelect(intervalFor(c, d), locked)}</div><div class="small muted">Gilt nur für dieses Gerät und wird für den nächsten Einsatz gemerkt.</div></div></div>`;
   const fotos = `<div class="card stack fill"><div><h2>Weitere Fotos zum Gerät</h2><div class="small muted">Optional, erscheinen im Bericht.</div></div>${photoGrid(d.photos, 0, 'dev', locked, 'ph-dev')}</div>`;
   return topbar(`SN ${d.sn}`.replace('SN SN', 'SN'), 'case') + `<main class="wrap">${tabs('dtab', [['check', 'Checkliste'], ['fotos', `Fotos${(d.photos || []).length ? ` (${d.photos.length})` : ''}`], ['info', 'Linie &amp; Intervall']], ui.dtab)}
@@ -882,6 +890,7 @@ async function evModal(titel, e, nurZeit, loeschen) {
   const r = await modal(`<h2>${titel}</h2>
     ${nurZeit ? '' : `<label class="field">Was<select class="inp" name="a">${evOpts(e.a, alt)}</select></label>`}
     <label class="field">Uhrzeit<input class="inp" type="time" name="t" value="${esc(e.t)}"></label>
+    ${MIT_FELDER.includes(e.a) ? `<label class="field">Womit<select class="inp" name="mit">${Object.entries(MIT).map(([k, [n]]) => opt(k, n, e.mit || mitZuletzt(cur()))).join('')}</select></label>` : ''}
     ${nurZeit ? '' : `<label class="field">Zeit danach zählt als<select class="inp" name="kat"><option value="auto">Automatisch (passend zum Eintrag)</option>${[...Object.entries(KAT), ['', 'Zählt nicht']].map(([k, n]) => `<option value="${k}" ${e.kat === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
     <label class="field">Eigener Text (nur bei „Anderes“)<input class="inp" name="txt" value="${esc(e.txt)}" placeholder="z. B. Ankunft Werkstatt"></label>`}
     <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok" data-req="t">Übernehmen</button></div>
@@ -890,6 +899,7 @@ async function evModal(titel, e, nurZeit, loeschen) {
   const a = r.a || e.a, t = r.t.slice(0, 5), out = a === 'alt' ? { a: e.a, n: evName(e), k: evWirkung(e), t } : evNeu(a, t);
   if (r.kat !== undefined && r.kat !== 'auto') out.kat = r.kat;
   if (a === 'frei' && r.txt?.trim()) out.txt = r.txt.trim();
+  if (r.mit && MIT_FELDER.includes(out.a) && (r.kat === undefined || r.kat === 'auto')) mitSetzen(out, r.mit); else if (r.mit && MIT_FELDER.includes(out.a)) out.mit = r.mit;
   return out;
 }
 
@@ -944,10 +954,21 @@ const ACT = {
   openZeiten(ds) { ui.caseId = ds.id; go('reise'); },
   async evAdd(ds) {
     // Heute: ein Tipp stempelt sofort. Andere Tage und „Anderes“: Uhrzeit abfragen.
-    if (ds.a && ds.d === today()) { evPush(cur(), ds.d, evNeu(ds.a, fmtT(Date.now()))); saveReise(); render(); return; }
+    if (ds.a && ds.d === today()) {
+      const t = fmtT(Date.now()); let out = evNeu(ds.a, t);
+      if (MIT_FELDER.includes(ds.a)) {
+        const r = await modal(`<h2>${esc(EV[ds.a][0])} · ${t} Uhr</h2><div class="small muted">Womit geht's los?</div>
+          <div class="stack">${Object.entries(MIT).map(([k, [n]]) => `<button class="btn ${k === mitZuletzt(cur()) ? 'pri' : 'sec'}" data-m="${k}">${n}</button>`).join('')}</div>
+          <button class="btn ghost" data-m="cancel">Abbrechen</button>`);
+        if (!r) return; out = mitSetzen(out, r.action);
+      }
+      evPush(cur(), ds.d, out); saveReise(); render(); return;
+    }
     const r = await evModal(`${ds.a ? esc(feldOf(ds.a).n) : 'Eintrag'} · ${wtag(ds.d)} ${dm(ds.d)}`, { a: ds.a || 'frei', t: ds.d === today() ? fmtT(Date.now()) : '' }, !!ds.a);
     if (r) { evPush(cur(), ds.d, r); saveReise(); render(); }
   },
+  // Fertige frühere Tage bleiben kurz; erst beim Nachtragen klappen alle Felder auf
+  zAuf(ds) { ui.zAuf = ds.d; render(); },
   async evEdit(ds) {
     const c = cur(), tag = c.reise.tage[ds.d], e = tag.e.find(x => x.id === ds.id); if (!e) return;
     const r = await evModal(`Eintrag ändern · ${wtag(ds.d)} ${dm(ds.d)}`, e, false, true); if (!r) return;
@@ -995,7 +1016,19 @@ const ACT = {
     if (!r) return; c.devices.forEach(d => { if (ui.selected.has(d.id)) d.linie = r.name.trim(); }); c.lastLinie = r.name.trim();
     ui.selecting = false; ui.selected.clear(); save(); render();
   },
-  setLinie(ds) { const c = cur(), d = curDev(); d.linie = ds.v; c.lastLinie = ds.v; save(); render(); },
+  // „Keine Linie“ setzt '' (nicht undefined), damit beim Öffnen nicht wieder automatisch die letzte Linie eingetragen wird
+  setLinie(ds) { const c = cur(), d = curDev(); d.linie = ds.v; if (ds.v) c.lastLinie = ds.v; save(); render(); },
+  async editLinie() {
+    const c = cur(), alt = curDev().linie, n = c.devices.filter(x => x.linie === alt).length;
+    const r = await modal(`<h2>Linie bearbeiten</h2><label class="field">Name<input class="inp" name="name" value="${esc(alt)}" autocomplete="off"></label>
+      <div class="small muted">Betrifft ${nOf(n, 'Gerät', 'Geräte')}. Gibt es den neuen Namen schon, werden die Linien zusammengelegt.</div>
+      <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok" data-req="name">Speichern</button></div>
+      <button class="btn ghost bad-l" data-m="del">Linie löschen</button>`);
+    if (!r) return; const neu = r.action === 'del' ? '' : r.name.trim();
+    c.devices.forEach(x => { if (x.linie === alt) x.linie = neu; });
+    if (c.lastLinie === alt) c.lastLinie = neu || undefined;
+    await save(); render(); toast(neu ? 'Linie umbenannt' : `„${alt}“ gelöscht, ${nOf(n, 'Gerät', 'Geräte')} ohne Linie`);
+  },
   async newLinie() {
     const c = cur(); const n = new Set(c.devices.map(d => d.linie).filter(Boolean)).size + 1;
     const r = await modal(`<h2>Neue Linie</h2><label class="field">Name<input class="inp" name="name" value="Linie ${n}"></label>
@@ -1017,7 +1050,7 @@ const ACT = {
   openDev(ds) {
     const c = cur();
     if (ui.selecting) { ACT.sel(ds); return; }
-    ui.devId = ds.id; const d = curDev(); if (!d.linie && c.lastLinie && !c.closed?.at) { d.linie = c.lastLinie; save(); }
+    ui.devId = ds.id; const d = curDev(); if (d.linie === undefined && c.lastLinie && !c.closed?.at) { d.linie = c.lastLinie; save(); }
     ui.search = ''; ui.dtab = 'check'; ui.ce = 'desc'; go('device');
   },
   ans(ds) {
