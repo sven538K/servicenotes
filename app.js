@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.9.0';
+const APP_VERSION = '0.9.1';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -318,7 +318,8 @@ const WIRKUNG = { ...KAT, '': 'Zählt nicht', pause: 'Pause (zählt nicht)', wei
 // Felder zum Antippen: für alle einheitlich fest (v0.8.1). Frühere eigene Felder (settings.felder, v0.7) werden ignoriert, alte Einträge behalten ihren Namen
 const FREI = { id: 'frei', n: 'Anderes', k: 'reise' };
 // Alle Felder stehen immer da, in festen Reihen (Start, Ankunft, Rest); der wahrscheinlich nächste ist markiert
-const FELD_REIHEN = [['startZuhause', 'startFirma', 'startHotel', 'startFahrt'], ['anFlug', 'landung', 'anKunde', 'anHotel', 'anFirma', 'anZuhause'], ['endeKunde', 'pause', 'pauseEnde']];
+const FELD_REIHEN = [['startZuhause', 'startFirma', 'startHotel', 'startFahrt'], ['anFlug', 'landung', 'anKunde', 'anHotel', 'anFirma', 'anZuhause'], ['endeKunde']];
+// Pause Anfang/Ende braucht Sven nicht als Knopf (18.12.2026); bleibt in EV für alte Einträge (eine Pause geht notfalls über „Anderes …“)
 // Beim Start fragt die App, womit es losgeht. Taxi = Reisezeit, selbst fahren = Fahrzeugführer (e.mit)
 const MIT = { pkw: ['Eigener PKW', 'fahrt'], firma: ['Firmen-/Mietwagen', 'fahrt'], taxi: ['Taxi', 'reise'] };
 const MIT_FELDER = ['startZuhause', 'startFirma', 'startHotel'];
@@ -537,7 +538,7 @@ V.reise = () => {
       ${r.p.length ? `<div class="zt">${r.p.map(x => { const dauer = x.bis ? `<span class="zt-s ${x.kat || 'null'}">${x.kat ? `${KAT[x.kat]} <b>${std(x.min)}</b>` : 'zählt nicht'}</span>` : '';
         return x.e ? `<button class="zt-e" data-act="evEdit" data-d="${d}" data-id="${esc(x.e.id)}"><b>${x.t}</b><span class="grow">${esc(x.n)}${MIT[x.e.mit] ? ` · ${MIT[x.e.mit][0]}` : ''}</span>${dauer}<span class="pfeil">›</span></button>` : `<div class="zt-e"><b>${x.t}</b><span class="grow">Weiter vom Vortag</span>${dauer}</div>`; }).join('')}${ueber && letzte.kat ? `<div class="zt-e"><b>24:00</b><span class="grow">Geht am nächsten Tag weiter</span><button class="btn ghost" data-act="ueber" data-d="${d}">aufheben</button></div>` : ''}</div>` : ''}
       ${r.offen && d !== heute ? `<div class="lockinfo warnbox">${ICON.warn}<span class="grow">Der Tag hat noch kein Ende. Die Zeit nach ${letzte.t} zählt noch nicht.</span></div>` : ''}
-      ${ueber ? '' : !vorschlag && ui.zAuf !== d ? `<div class="chips"><button class="chip" data-act="zAuf" data-d="${d}">+ Eintrag nachtragen</button></div>` : `<div class="field">${!vorschlag ? 'Eintrag nachtragen' : r.p.length ? 'Als Nächstes' : 'Womit geht der Tag los?'}${FELD_REIHEN.map(ids => `<div class="chips">${ids.map(id => chip(id, esc(EV[id][0]), vorschlag && next[0]?.id === id)).join('')}</div>`).join('')}<div class="chips">${chip('', 'Anderes …')}${r.offen ? `<button class="chip" data-act="ueber" data-d="${d}">Über Mitternacht</button>` : ''}</div></div>`}</div>`;
+      ${ueber ? '' : !vorschlag && ui.zAuf !== d ? `<div class="chips"><button class="chip" data-act="zAuf" data-d="${d}">+ Eintrag nachtragen</button></div>` : `<div class="field">${!vorschlag ? 'Eintrag nachtragen' : r.p.length ? 'Als Nächstes' : 'Womit geht der Tag los?'}<div class="chips voll-chips">${FELD_REIHEN.flat().map(id => chip(id, esc(EV[id][0]), vorschlag && next[0]?.id === id)).join('')}${chip('', 'Anderes …')}${r.offen ? `<button class="chip" data-act="ueber" data-d="${d}">Über Mitternacht</button>` : ''}</div></div>`}</div>`;
   };
   const imEinsatz = ui.tab !== 'zeiten';
   return topbar(imEinsatz ? c.kunde || c.parent || 'Einsatz' : 'Zeiten · ' + (c.kunde || c.parent || 'Einsatz'), 'home') + `<main class="wrap">
@@ -602,7 +603,7 @@ function caseForm(c) {
   <div class="card stack"><div class="lbl">Kunde</div>
     ${t('kunde', 'Firma', c.kunde, '', 'list="nc-kunden" data-kunde')}<datalist id="nc-kunden">${kundenListe().map(k => `<option value="${esc(k.kunde)}">`).join('')}</datalist>
     ${t('str', 'Straße und Hausnummer', adr.str)}
-    <div class="grid-ort">${t('plz', 'Postleitzahl', adr.plz)}${t('ort', 'Stadt', adr.ort)}${t('land', 'Land', c.land)}</div></div>
+    <div class="grid-ort">${t('plz', 'Postleitzahl', adr.plz, '', 'inputmode="numeric"')}${t('ort', 'Stadt', adr.ort)}${t('land', 'Land', c.land)}</div></div>
   ${KONTAKTE.map(([k, l]) => { const x = kontaktOf(c, k); return `<div class="card stack"><div class="lbl">${l}</div><div class="grid2">${t(k + '-name', 'Name', x.name)}${t(k + '-tel', 'Telefon', x.tel, '', 'type="tel"')}</div></div>`; }).join('')}</div>`;
 }
 function readForm() {
@@ -935,8 +936,8 @@ const ACT = {
   // Kunden gibt es nur über ihre Einsätze: Bearbeiten ändert alle Einsätze, Löschen löscht alle Einsätze des Kunden
   async editKunde() {
     const k = curKunde(); if (!k) return; const a = k.adr || { str: '', plz: '', ort: '' }, n = k.list.length, fertig = k.list.filter(c => c.closed?.at).length;
-    const f = (id, label, v) => `<label class="field">${label}<input class="inp" name="${id}" value="${esc(v || '')}" autocomplete="off"></label>`;
-    const r = await modal(`<h2>Kunde bearbeiten</h2>${f('kunde', 'Firma', k.kunde)}${f('str', 'Straße und Hausnummer', a.str)}<div class="grid-ort">${f('plz', 'Postleitzahl', a.plz)}${f('ort', 'Stadt', a.ort)}${f('land', 'Land', k.land)}</div>
+    const f = (id, label, v, attr = '') => `<label class="field">${label}<input class="inp" name="${id}" value="${esc(v || '')}" autocomplete="off" ${attr}></label>`;
+    const r = await modal(`<h2>Kunde bearbeiten</h2>${f('kunde', 'Firma', k.kunde)}${f('str', 'Straße und Hausnummer', a.str)}<div class="grid-ort">${f('plz', 'Postleitzahl', a.plz, 'inputmode="numeric"')}${f('ort', 'Stadt', a.ort)}${f('land', 'Land', k.land)}</div>
       <div class="small muted">Gilt für ${nOf(n, 'Einsatz', 'alle ' + n + ' Einsätze')} dieses Kunden.</div>
       <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok">Speichern</button></div>
       <button class="btn ghost bad-l" data-m="del">Kunde löschen …</button>`);
@@ -1029,7 +1030,8 @@ const ACT = {
     const frei = !!c.parent && !c.devices.some(d => gross(d.child) === gross(c.parent));
     const r = await modal(`<h2>Gerät hinzufügen</h2>
       <label class="field">Gerätetyp<input class="inp" ${GROSS} name="typ" list="typen" placeholder="z. B. SPARK 6030 HF"><datalist id="typen">${known.map(t => `<option value="${esc(t)}">`).join('')}</datalist></label>
-      <label class="field">Seriennummer (Pflicht)<input class="inp" ${GROSS} name="sn" placeholder="z. B. SN-2168-0094 oder 7533/1845-0611"></label>
+      <label class="field">Seriennummer (Pflicht)<input class="inp" ${GROSS} inputmode="numeric" name="sn" placeholder="z. B. SN-2168-0094 oder 7533/1845-0611"></label>
+      <div class="chips ins">${['SN-', '-', '/'].map(x => `<button class="chip" type="button" data-ins="${x}" data-ziel="sn">${x}</button>`).join('')}</div>
       ${frei ? `<div class="field">Mit Parent-Case ${esc(c.parent)} verknüpfen?<div class="chips" id="nd-case"><button class="chip on" data-act="pickCase" data-k="parent">Ja, verknüpfen</button><button class="chip" data-act="pickCase" data-k="child">Nein</button></div></div>` : ''}
       <label class="field" id="nd-child" ${frei ? 'hidden' : ''}>Child-Case (optional)<input class="inp" ${GROSS} name="child"></label>
       <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok" data-req="sn">Hinzufügen</button></div>`);
@@ -1239,6 +1241,12 @@ document.addEventListener('pointermove', e => { if (hold && Math.hypot(e.clientX
 ['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, holdStop));
 document.addEventListener('scroll', holdStop, true);
 document.addEventListener('contextmenu', e => { if (e.target.closest('[data-hold]')) e.preventDefault(); });
+// Einfüge-Knöpfe (z. B. „SN-“ beim Zahlenfeld): Fokus bleibt im Feld, Tastatur bleibt offen
+document.addEventListener('pointerdown', e => { const b = e.target.closest('[data-ins]'); if (!b) return; e.preventDefault();
+  const i = b.closest('#modal, main')?.querySelector(`[name="${b.dataset.ziel}"]`); if (!i) return; const x = b.dataset.ins;
+  if (x === 'SN-' && /^SN-/i.test(i.value)) { i.focus(); return; }
+  const a = x === 'SN-' ? 0 : i.selectionStart ?? i.value.length, z = x === 'SN-' ? 0 : i.selectionEnd ?? a;
+  i.value = i.value.slice(0, a) + x + i.value.slice(z); i.focus(); const p = a + x.length; i.setSelectionRange(p, p); i.dispatchEvent(new Event('input', { bubbles: true })); });
 document.addEventListener('click', e => { if (gehalten) { gehalten = false; e.stopPropagation(); e.preventDefault(); } }, true);
 document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (!b || b.disabled) return; e.preventDefault(); ACT[b.dataset.act]?.(b.dataset, b); });
 // Vom Home-Bildschirm gestartet meldet iPadOS die Höhe ohne Statusleiste, unten bliebe ein leerer Streifen. Nur im Vollbild ausgleichen, nicht im kleinen Fenster.

@@ -264,3 +264,6 @@ textarea.inp{height:auto;min-height:84px;padding:11px 14px;resize:none}
 .pg:has(> .leer){display:flex;flex-direction:column}
 .upd{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + var(--safe-bot));z-index:50;border:0;border-radius:999px;background:var(--accent);color:var(--onaccent);font:inherit;font-weight:700;font-size:16px;padding:14px 24px;box-shadow:0 6px 20px rgba(0,0,0,.25);cursor:pointer}
 .nowrap{white-space:nowrap}
+/* Zeit-Knöpfe: eine Fläche, jede Zeile wird ganz ausgefüllt */
+.voll-chips .chip{flex:1 1 auto;text-align:center}
+.chips.ins{margin-top:-4px}.chips.ins .chip{min-width:64px;text-align:center;font-weight:600}
