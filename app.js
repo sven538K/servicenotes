@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.8.3';
+const APP_VERSION = '0.8.4';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -45,6 +45,7 @@ const ICON = {
   cam: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
   search: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#111111" stroke-width="2.2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>',
   warn: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 3l10 18H2z"/><path d="M12 10v5"/><path d="M12 18v.5"/></svg>',
+  box: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/></svg>',
   copy: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>'
 };
 function toast(msg) { document.querySelector('.toast')?.remove(); const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2800); }
@@ -466,7 +467,7 @@ function ctxObj(ctx) {
 
 /* ------------------------------------------------------------ Views */
 // Hauptseiten haben links das Menü, Einsatz-Seiten einen Zurück-Knopf (zurück zur zuletzt benutzten Hauptseite)
-const TABS = { home: ['Übersicht', 'plan'], erledigt: ['Erledigt', 'done'], zeiten: ['Zeiten', 'clock'], kunden: ['Kunden', 'people'], settings: ['Einstellungen', 'gear'] };
+const TABS = { home: ['Übersicht', 'plan'], erledigt: ['Erledigt', 'done'], archiv: ['Archiv', 'box'], zeiten: ['Zeiten', 'clock'], kunden: ['Kunden', 'people'], settings: ['Einstellungen', 'gear'] };
 const topbar = (title, back) => `<header class="top"><div class="left">${back ? `<button class="back" data-act="go" data-view="${back === 'home' ? ui.tab : back}">‹ Zurück</button>` : ''}<div class="title">${esc(title)}</div></div><div class="brand">${logo()}</div>${netz()}</header>`;
 // Reiter innerhalb einer Seite. list = [[Schlüssel, Name]], act bekommt data-k
 const tabs = (act, list, on) => `<nav class="tabs">${list.map(([k, n]) => `<button class="${k === on ? 'on' : ''}" data-act="${act}" data-k="${k}">${n}</button>`).join('')}</nav>`;
@@ -483,7 +484,7 @@ function caseCard(c) {
   const ph = phase(c), n = c.devices.length, done = c.devices.filter(d => devDone(c, d)).length;
   const st = ph === 'done' ? `<span class="small muted">${fmtD(c.closed.at)}</span>` : ph === 'run' ? '<span class="badge b-run">In Arbeit</span>' : '<span class="badge b-open">Geplant</span>';
   const info = [ortOf(c), ARTEN[c.art].name, ph === 'run' && n ? `${done}/${n} Geräte` : n ? nOf(n, 'Gerät', 'Geräte') : '', ph === 'plan' && c.von ? terminTxt(c) : ''].filter(Boolean).map(esc).join(' · ');
-  return `<div class="card case" data-act="open" ${ph === 'done' ? '' : 'data-hold="delCase"'} data-id="${c.id}"><div class="main"><b>${esc(c.kunde || c.parent || 'Kunde noch offen')}</b><div class="small muted">${info}</div><div class="small muted">${esc(!c.kunde && c.parent ? 'Firma noch offen' : c.parent || 'ohne Parent-Case')}</div></div>${st}</div>`;
+  return `<div class="card case" data-act="open" data-hold="caseMenu" data-id="${c.id}"><div class="main"><b>${esc(c.kunde || c.parent || 'Kunde noch offen')}</b><div class="small muted">${info}</div><div class="small muted">${esc(!c.kunde && c.parent ? 'Firma noch offen' : c.parent || 'ohne Parent-Case')}</div></div>${st}</div>`;
 }
 const secHead = (t, cls = '') => `<h2 class="sechead ${cls}">${t}</h2>`;
 
@@ -499,19 +500,22 @@ V.home = () => {
     ${bkBanner()}
     ${run.length || plan.length || old.length ? pg('home', (run.length ? secHead('In Bearbeitung') + run.map(caseCard).join('') : '')
       + [...groups].map(([k, l]) => secHead(esc(k), k.startsWith('Termin') ? 'late' : '') + l.map(caseCard).join('')).join('') + old.map(caseCard).join('') + (run.length || plan.length ? '<div class="small muted tipp">Zum Löschen lange auf einen Einsatz drücken.</div>' : ''), 'cols')
-    : `<div class="card muted">${cases.length ? 'Gerade steht nichts an.' : 'Noch keine Einsätze.'} Leg deinen nächsten Einsatz ruhig schon mit Termin an.</div>`}`);
+    : '<div class="card muted">Leer</div>'}`);
 };
 
 const searchBox = ph => `<div class="search">${ICON.search}<input placeholder="${ph}" data-bind="search" value="${esc(ui.search)}"></div>`;
 const hit = (...txt) => txt.join(' ').toLowerCase().includes(ui.search.trim().toLowerCase());
-V.erledigt = () => {
-  const all = cases.filter(c => c.v === 2 && phase(c) === 'done').sort((a, b) => b.closed.at - a.closed.at);
+// Erledigt und Archiv: gleiche Liste, archivierte Einsätze (c.archiv) stehen nur im Archiv
+const fertigListe = (view, archiv) => {
+  const all = cases.filter(c => c.v === 2 && phase(c) === 'done' && !!c.archiv === archiv).sort((a, b) => b.closed.at - a.closed.at);
   const list = all.filter(c => hit(c.kunde, c.parent, ortOf(c), ARTEN[c.art].name, ...c.devices.map(d => d.sn)));
   let y = 0;
-  return shell(`<div><h1>Erledigt</h1><div class="small muted">${nOf(all.length, 'abgeschlossener Einsatz', 'abgeschlossene Einsätze')}</div></div>
+  return shell(`<div><h1>${archiv ? 'Archiv' : 'Erledigt'}</h1><div class="small muted">${nOf(all.length, archiv ? 'archivierter Einsatz' : 'abgeschlossener Einsatz', archiv ? 'archivierte Einsätze' : 'abgeschlossene Einsätze')}${all.length ? ' · Lange drücken zum ' + (archiv ? 'Zurückholen oder Löschen' : 'Archivieren oder Löschen') : ''}</div></div>
     ${all.length ? searchBox('Kunde, Case oder Seriennummer') : ''}
-    ${pg('erledigt', list.map(c => { const j = new Date(c.closed.at).getFullYear(); const h = j !== y ? secHead(j) : ''; y = j; return h + caseCard(c); }).join('') || `<div class="card muted">${all.length ? 'Keine Treffer.' : 'Abgeschlossene Einsätze landen automatisch hier.'}</div>`, 'cols')}`);
+    ${pg(view, list.map(c => { const j = new Date(c.closed.at).getFullYear(); const h = j !== y ? secHead(j) : ''; y = j; return h + caseCard(c); }).join('') || `<div class="card muted">${all.length ? 'Keine Treffer.' : 'Leer'}</div>`, 'cols')}`);
 };
+V.erledigt = () => fertigListe('erledigt', false);
+V.archiv = () => fertigListe('archiv', true);
 
 V.zeiten = () => {
   const rang = { run: 0, plan: 1, done: 2 };
@@ -562,8 +566,8 @@ V.kunde = () => {
   const k = curKunde(), dueKey = s => s.slice(3) + s.slice(0, 2);
   const l = k.list.find(c => c.closed?.at && c.devices.length), due = l && l.devices.map(d => nextDue(l, d)).sort((a, b) => dueKey(a) < dueKey(b) ? -1 : 1)[0];
   return topbar(k.kunde, 'kunden') + `<main class="wrap">
-    <div class="card stack"><div class="row"><div class="grow"><h2>${esc(k.kunde)}</h2><div class="small muted">${[...addrLines(k), k.land].filter(Boolean).map(esc).join(', ') || 'Noch keine Adresse'}</div></div>${due ? `<span class="badge b-open">${ARTEN[l.art].next.split(' ')[1]} ${due}</span>` : ''}</div>${kontaktHtml(k)}</div>
-    ${pg('kunde', k.list.map(c => `<div class="card case" data-act="open" data-id="${c.id}"><div class="main"><b>${esc(ARTEN[c.art].name)}</b><div class="small muted">${{ done: 'erledigt ' + fmtD(c.closed?.at || 0), run: 'in Arbeit', plan: terminTxt(c) || 'geplant' }[phase(c)]} · ${esc(c.parent || 'ohne Parent-Case')}</div></div><span class="pfeil">›</span></div>`).join(''), 'cols')}</main>
+    <div class="card stack"><div class="row"><div class="grow"><h2>${esc(k.kunde)}</h2><div class="small muted">${[...addrLines(k), k.land].filter(Boolean).map(esc).join(', ') || 'Noch keine Adresse'}</div></div>${due ? `<span class="badge b-open">${ARTEN[l.art].next.split(' ')[1]} ${due}</span>` : ''}<button class="btn sec small" data-act="editKunde">Bearbeiten</button></div>${kontaktHtml(k)}</div>
+    ${pg('kunde', k.list.map(c => `<div class="card case" data-act="open" data-hold="caseMenu" data-id="${c.id}"><div class="main"><b>${esc(ARTEN[c.art].name)}</b><div class="small muted">${{ done: 'erledigt ' + fmtD(c.closed?.at || 0), run: 'in Arbeit', plan: terminTxt(c) || 'geplant' }[phase(c)]} · ${esc(c.parent || 'ohne Parent-Case')}</div></div><span class="pfeil">›</span></div>`).join(''), 'cols')}</main>
     <div class="bar"><span class="hint">${nOf(k.list.length, 'Einsatz', 'Einsätze')}</span><button class="btn pri" data-act="newCase" data-id="${k.list[0].id}">Neuer Einsatz bei diesem Kunden</button></div>`;
 };
 
@@ -923,6 +927,29 @@ const ACT = {
   rtab(ds) { ui.rtab = ds.k; render(); },
   ceTab(ds) { ui.ce = ds.k; render(); },
   openKunde(ds) { ui.kunde = ds.k; go('kunde'); },
+  // Kunden gibt es nur über ihre Einsätze: Bearbeiten ändert alle Einsätze, Löschen löscht alle Einsätze des Kunden
+  async editKunde() {
+    const k = curKunde(); if (!k) return; const a = k.adr || { str: '', plz: '', ort: '' }, n = k.list.length, fertig = k.list.filter(c => c.closed?.at).length;
+    const f = (id, label, v) => `<label class="field">${label}<input class="inp" name="${id}" value="${esc(v || '')}" autocomplete="off"></label>`;
+    const r = await modal(`<h2>Kunde bearbeiten</h2>${f('kunde', 'Firma', k.kunde)}${f('str', 'Straße und Hausnummer', a.str)}<div class="grid-ort">${f('plz', 'Postleitzahl', a.plz)}${f('ort', 'Stadt', a.ort)}${f('land', 'Land', k.land)}</div>
+      <div class="small muted">Gilt für ${nOf(n, 'Einsatz', 'alle ' + n + ' Einsätze')} dieses Kunden.</div>
+      <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok">Speichern</button></div>
+      <button class="btn ghost bad-l" data-m="del">Kunde löschen …</button>`);
+    if (!r) return;
+    if (r.action === 'del') {
+      const ok = await modal(`<h2>Kunde löschen?</h2><div><b>${esc(k.kunde)}</b> · ${nOf(n, 'Einsatz', 'Einsätze')} mit allen Geräten und Fotos</div>
+        ${fertig ? '<div class="lockinfo warnbox">' + ICON.warn + `<span>Davon ${fertig === 1 ? 'ist <b>1 Einsatz abgeschlossen</b>' : 'sind <b>' + fertig + ' Einsätze abgeschlossen</b>'}. Berichte und Nachweise sind danach weg.</span></div>` : ''}<div class="small muted">Wird endgültig von diesem iPad gelöscht.</div>
+        <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn bad" data-m="ok">Endgültig löschen</button></div>`);
+      if (!ok) return;
+      const ids = new Set(k.list.map(c => c.id));
+      for (const p of await DB.all('photos')) if (ids.has(p.caseId)) await DB.del('photos', p.id);
+      for (const id of ids) await DB.del('cases', id);
+      cases = cases.filter(c => !ids.has(c.id)); markDirty(); toast('Kunde gelöscht'); go('kunden'); return;
+    }
+    const name = (r.kunde || '').trim(); if (!name) return toast('Firma darf nicht leer sein');
+    for (const c of k.list) { c.kunde = name; c.adr = { str: r.str.trim(), plz: r.plz.trim(), ort: r.ort.trim() }; delete c.adresse; c.land = r.land.trim(); await save(c, true); }
+    ui.kunde = name.toLowerCase(); toast('Gespeichert'); render();
+  },
   async pickTermin(ds, b) {
     const r = await kalender(ds.von, ds.bis); if (!r) return;
     Object.assign(b.dataset, r, { woche: r.von ? monday(r.von) : '' }); b.innerHTML = terminFeld(r);
@@ -1138,9 +1165,22 @@ const ACT = {
     if (!r) return; c.wieder = { at: c.closed.at, tag: c.closed.tag || c.closed.at }; c.ue.am = c.ue.am || c.ue.doneAt; c.closed = null;
     await save(c, true); ui.tab = 'home'; ui.ctab = 'dev'; go('case');
   },
+  // Lange drücken auf einen Einsatz: Archivieren / Zurückholen (nur abgeschlossene) und Löschen
+  async caseMenu(ds) {
+    const c = cases.find(x => x.id === ds.id); if (!c) return; const fertig = !!c.closed?.at;
+    const kopf = `<b>${esc(c.kunde || c.parent || 'Kunde noch offen')}</b> · ${[ARTEN[c.art].name, fertig ? fmtD(c.closed.at) : c.von && terminTxt(c), c.parent].filter(Boolean).map(esc).join(' · ')}`;
+    if (!fertig) return ACT.delCase(ds);
+    const r = await modal(`<h2>Einsatz</h2><div>${kopf}</div>
+      <div class="stack"><button class="btn pri" data-m="arch">${c.archiv ? 'Zurück zu Erledigt' : 'Archivieren'}</button><button class="btn ghost bad-l" data-m="del">Löschen …</button></div>
+      <button class="btn sec" data-m="cancel">Abbrechen</button>`);
+    if (!r) return;
+    if (r.action === 'arch') { if (c.archiv) delete c.archiv; else c.archiv = { at: Date.now() }; await save(c, true); render(); toast(c.archiv ? 'Ins Archiv verschoben' : 'Zurück unter Erledigt'); return; }
+    ACT.delCase(ds);
+  },
   async delCase(ds) {
-    const c = cases.find(x => x.id === ds.id); if (!c || c.closed?.at) return;
-    const r = await modal(`<h2>Einsatz löschen?</h2><div><b>${esc(c.kunde || c.parent || 'Kunde noch offen')}</b> · ${[ARTEN[c.art].name, c.von && terminTxt(c), c.parent, c.devices.length && nOf(c.devices.length, 'Gerät', 'Geräte')].filter(Boolean).map(esc).join(' · ')}</div><div class="small muted">Wird mit allen Fotos endgültig von diesem iPad gelöscht.</div>
+    const c = cases.find(x => x.id === ds.id); if (!c) return; const fertig = !!c.closed?.at;
+    const r = await modal(`<h2>Einsatz löschen?</h2><div><b>${esc(c.kunde || c.parent || 'Kunde noch offen')}</b> · ${[ARTEN[c.art].name, c.von && terminTxt(c), c.parent, c.devices.length && nOf(c.devices.length, 'Gerät', 'Geräte')].filter(Boolean).map(esc).join(' · ')}</div>
+      ${fertig ? '<div class="lockinfo warnbox">' + ICON.warn + '<span>Der Einsatz ist <b>abgeschlossen</b>. Mit dem Löschen sind Bericht, Fotos und Nachweise weg. Für echte Einsätze besser archivieren.</span></div>' : ''}<div class="small muted">Wird mit allen Fotos endgültig von diesem iPad gelöscht.</div>
       <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn bad" data-m="ok">Endgültig löschen</button></div>`);
     if (!r) return;
     for (const p of await DB.all('photos')) if (p.caseId === c.id) await DB.del('photos', p.id);
