@@ -46,7 +46,8 @@ button,.chip,.tabs,.lbl{-webkit-user-select:none;user-select:none}
 .side svg{width:23px;height:23px}
 .side span{letter-spacing:-.02em}
 .side button.on{color:var(--text);font-weight:700;border-left-color:var(--accent)}
-.side button:last-child{margin-top:auto}
+.side button[data-view=settings]{margin-top:auto}
+.side .ver{font-size:9px;color:#8A8A8A;text-align:center;padding:2px 3px 6px 0}
 
 /* Bausteine */
 .card{background:var(--card);border-radius:var(--r);padding:var(--pad)}
