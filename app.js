@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.8.6';
+const APP_VERSION = '0.8.7';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -655,7 +655,7 @@ CT.dev = c => {
   const jetzt = !locked && alleFertig(c) && !nachherOk(c) ? zustandCard(c, 'nachher') : '';
   return `<div class="${jetzt ? 'neben' : 'voll'}">${jetzt}<div class="card stack ${n ? 'fill' : ''}">${n === 0 ? `<h2>Noch keine Geräte</h2><div class="muted small">${mitFam(c) ? 'Lade die Geräteliste aus CE (Excel, unbearbeitet) oder füg Geräte einzeln hinzu.' : 'Füg das Gerät mit „+ Gerät“ hinzu.'}</div>
       ${locked ? '' : `<div class="grid2"><button class="btn sec" data-act="addDev">+ Gerät</button><label class="btn pri">CE-Liste laden (Excel)<input type="file" accept=".xlsx,.csv,text/csv" data-import hidden></label></div>`}` : `
-      <div class="filter"><div class="row"><div class="search grow">${ICON.search}<input inputmode="numeric" placeholder="Seriennummer, z. B. 0091" data-bind="search" value="${esc(ui.search)}"></div>${locked ? '' : '<button class="btn sec" data-act="addDev">+ Gerät</button>'}</div>
+      <div class="filter"><div class="row"><div class="search grow">${ICON.search}<input inputmode="numeric" placeholder="Seriennummer, z. B. 0091" data-bind="search" value="${esc(ui.search)}"></div>${locked ? '' : `${mitFam(c) ? '<label class="btn sec">Excel laden<input type="file" accept=".xlsx,.csv,text/csv" data-import hidden></label>' : ''}<button class="btn sec" data-act="addDev">+ Gerät</button>`}</div>
       <div class="row wrap-r"><nav class="tabs mini">${[['typ', 'Typ'], ['linie', 'Linie']].map(([g, l]) => `<button class="${ui.group === g ? 'on' : ''}" data-act="group" data-g="${g}">${l}</button>`).join('')}</nav>
         ${['alle', 'offen', 'erledigt', 'probleme'].map(f => `<button class="chip ${ui.filter === f ? 'on' : ''}" data-act="filter" data-f="${f}">${f[0].toUpperCase() + f.slice(1)}</button>`).join('')}<span class="grow"></span>${locked || ui.selecting ? '' : '<button class="btn ghost" data-act="selMode">Auswählen</button>'}</div></div>
       ${pg('dev', rows || '<div class="muted small">Keine Treffer.</div>', 'devs')}`}</div></div>`;
