@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.8.8';
+const APP_VERSION = '0.8.9';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -584,7 +584,7 @@ V.settings = () => { const cl = CHECKLIST; return shell(`<h1>Einstellungen</h1>
       <label class="field">Dein Name (steht im Bericht)<input class="inp" data-bind="set.name" value="${esc(settings.name)}" placeholder="Vorname Nachname"></label>
       <label class="field">Firma<input class="inp" data-bind="set.firma" value="${esc(settings.firma)}" placeholder="Firmenname"></label>
     </div></div></div>
-    <div class="muted small">ServiceNotes Version ${APP_VERSION} · Alles bleibt auf diesem Gerät.</div>`);
+    <div class="row"><div class="muted small grow">ServiceNotes Version ${APP_VERSION} · Alles bleibt auf diesem Gerät.</div><button class="btn sec" data-act="updateSuchen">Nach Update suchen</button></div>`);
 };
 
 const terminFeld = c => `<span class="grow">${esc(terminTxt(c)) || 'Noch kein Termin'}</span>${ICON.plan}`;
@@ -998,6 +998,8 @@ const ACT = {
   },
   // Fertige frühere Tage bleiben kurz; erst beim Nachtragen klappen alle Felder auf
   zAuf(ds) { ui.zAuf = ds.d; render(); },
+  updateSuchen() { updateSuchen(); },
+  neuStarten() { neuStarten(); },
   async evEdit(ds) {
     const c = cur(), tag = c.reise.tage[ds.d], e = tag.e.find(x => x.id === ds.id); if (!e) return;
     const r = await evModal(`Eintrag ändern · ${wtag(ds.d)} ${dm(ds.d)}`, e, false, true); if (!r) return;
@@ -1598,6 +1600,20 @@ async function renderPdf(c, pageRef) {
   return new Blob([await doc.save()], { type: 'application/pdf' });
 }
 
+/* ------------------------------------------------------------ Updates */
+let swReg = null, updateJetzt = false;
+// Vor dem Neustart alles Offene speichern
+const neuStarten = async () => { clearTimeout(saveTimer); const c = cur(); if (c) await save(c, true); location.reload(); };
+const updateHinweis = () => { if (document.querySelector('.upd')) return; document.body.insertAdjacentHTML('beforeend', '<button class="upd" data-act="neuStarten">Neue Version da · Tippen zum Laden</button>'); };
+async function updateSuchen() {
+  if (!navigator.onLine) return toast('Kein Internet – Updates gibt es nur online');
+  if (!swReg) return toast('Updates gehen nur in der installierten App');
+  updateJetzt = true; toast('Suche nach Update …');
+  try { await swReg.update(); } catch { updateJetzt = false; return toast('Update-Server nicht erreichbar'); }
+  if (!swReg.installing && !swReg.waiting) { updateJetzt = false; toast(`Du hast die neueste Version (v${APP_VERSION})`); }
+  else toast('Update wird geladen …');
+}
+
 /* ------------------------------------------------------------ Start */
 (async function init() {
   try { await DB.open(); cases = await DB.all('cases'); await loadPhotos(); if (!bk.at && !bk.dirtySince && cases.length) { bk.dirtySince = Math.min(...cases.map(c => c.createdAt || Date.now())); saveBk(); } if (navigator.storage?.persist) navigator.storage.persist(); }
@@ -1605,5 +1621,12 @@ async function renderPdf(c, pageRef) {
   render();
   const net = () => { const n = document.querySelector('.top .net'); if (n) { n.classList.toggle('on', navigator.onLine); n.querySelector('span').textContent = navigator.onLine ? 'Online' : 'Offline'; } };
   window.addEventListener('online', net); window.addEventListener('offline', net);
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => { });
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    const hatteAlte = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('sw.js').then(r => { swReg = r; }).catch(() => { });
+    // Neue Version ist geladen: auf Knopfdruck sofort neu starten, sonst Hinweis unten (nie mitten in der Arbeit neu laden)
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!hatteAlte) return; if (updateJetzt) return neuStarten(); updateHinweis(); });
+    // Beim Zurückkommen in die App kurz nachsehen, ob es eine neue Version gibt
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && navigator.onLine) swReg?.update().catch(() => { }); });
+  }
 })();

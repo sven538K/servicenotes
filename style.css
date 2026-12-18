@@ -262,3 +262,4 @@ textarea.inp{height:auto;min-height:84px;padding:11px 14px;resize:none}
 .leer{flex:1;min-height:240px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:var(--muted);font-size:17px}
 .leer svg{color:#BDBDBD}
 .pg:has(> .leer){display:flex;flex-direction:column}
+.upd{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + var(--safe-bot));z-index:50;border:0;border-radius:999px;background:var(--accent);color:var(--onaccent);font:inherit;font-weight:700;font-size:16px;padding:14px 24px;box-shadow:0 6px 20px rgba(0,0,0,.25);cursor:pointer}

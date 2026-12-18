@@ -1,13 +1,14 @@
 // ServiceNotes – Offline-Cache. Bei jedem Update VERSION erhöhen.
-const VERSION = 'sn-v0.8.8';
+const VERSION = 'sn-v0.8.9';
 const FILES = [
   './', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
   'lib/pdf-lib.min.js', 'lib/jszip.min.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'
 ];
 
+// cache: 'reload' holt die Dateien frisch vom Server statt aus dem Browser-Zwischenspeicher (GitHub hält sie sonst bis 10 Min.)
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
