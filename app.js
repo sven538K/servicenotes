@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.8.4';
+const APP_VERSION = '0.8.5';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -1256,7 +1256,10 @@ document.addEventListener('change', async e => {
     try {
       const res = await importCE(el.files[0]); const c = cur(); let added = 0;
       res.devices.forEach(r => { if (r.sn && !c.devices.some(d => d.sn === r.sn)) { c.devices.push(newDevice(c, r.sn, r.typ, r.child)); added++; } });
-      save(); render(); toast(`${added} Geräte importiert`);
+      save(); render();
+      // Die App behält die Datei nicht; löschen kann sie nur Sven selbst in „Dateien“ (Web-Apps kommen ans Original nicht heran)
+      await modal(`<h2>${nOf(added, 'Gerät', 'Geräte')} geladen</h2><div>Die Datei <b>${esc(el.files[0].name)}</b> braucht die App nicht mehr. Wenn du sie nicht mehr brauchst, lösch sie in der App „Dateien“.</div>
+        <button class="btn pri" data-m="ok">OK</button>`); el.value = '';
     } catch (err) { alert('Import fehlgeschlagen: ' + err.message); }
   }
   if (el.dataset.restore !== undefined && el.files?.[0]) {
