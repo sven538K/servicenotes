@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.8.9';
+const APP_VERSION = '0.9.0';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -574,7 +574,11 @@ V.kunde = () => {
 };
 
 V.settings = () => { const cl = CHECKLIST; return shell(`<h1>Einstellungen</h1>
-    <div class="two">${bkCard()}<div class="spalte">
+    <div class="two"><div class="spalte">${bkCard()}
+    <div class="card stack"><div class="lbl">App</div>
+      <div class="small"><b>Version ${APP_VERSION}</b> · Alles bleibt auf diesem Gerät.</div>
+      <button class="btn sec" data-act="updateSuchen">Nach Update suchen</button>
+    </div></div><div class="spalte">
     <div class="card stack"><div class="lbl">Checklisten</div>
       <div class="small"><b>${esc(cl.name)}</b>${cl.demo ? '' : ` · Stand ${esc(cl.version)} · ${(cl.families || []).length} Gerätefamilien`}</div>
       ${cl.importedAt ? `<div class="small muted">Importiert am ${fmtDT(cl.importedAt)}. Liegt nur auf diesem Gerät.</div>` : ''}
@@ -583,8 +587,7 @@ V.settings = () => { const cl = CHECKLIST; return shell(`<h1>Einstellungen</h1>
     <div class="card stack"><div class="lbl">Bericht</div>
       <label class="field">Dein Name (steht im Bericht)<input class="inp" data-bind="set.name" value="${esc(settings.name)}" placeholder="Vorname Nachname"></label>
       <label class="field">Firma<input class="inp" data-bind="set.firma" value="${esc(settings.firma)}" placeholder="Firmenname"></label>
-    </div></div></div>
-    <div class="row"><div class="muted small grow">ServiceNotes Version ${APP_VERSION} · Alles bleibt auf diesem Gerät.</div><button class="btn sec" data-act="updateSuchen">Nach Update suchen</button></div>`);
+    </div></div></div>`);
 };
 
 const terminFeld = c => `<span class="grow">${esc(terminTxt(c)) || 'Noch kein Termin'}</span>${ICON.plan}`;
@@ -668,7 +671,7 @@ CT.info = c => `<div class="two"><div class="card stack"><div class="row"><h2 cl
 const caseBar = c => {
   const sg = stage(c), n = c.devices.length, done = c.devices.filter(d => devDone(c, d)).length, sel = ui.selected.size;
   const hint = !n ? 'Noch keine Geräte' : done < n ? `Noch ${n - done} Gerät${n - done === 1 ? '' : 'e'} offen` : 'Noch: Kundenzustand nachher';
-  const bar = ui.selecting && ui.ctab === 'dev' && ui.view === 'case' ? `<b class="hint">${sel} ausgewählt</b><button class="btn sec" data-act="bulkLinie" ${sel ? '' : 'disabled'}>Linie zuweisen</button><button class="btn ok" data-act="bulk" ${sel ? '' : 'disabled'}>Alles OK</button><button class="btn sec bad-l" data-act="delDevs" ${sel ? '' : 'disabled'}>Löschen</button><button class="btn sec" data-act="selMode">Fertig</button>`
+  const bar = ui.selecting && ui.ctab === 'dev' && ui.view === 'case' ? `<b class="hint nowrap">${sel} ausgewählt</b>${(() => { const off = cur().devices.filter(d => !devStarted(cur(), d)); const alle = off.length && off.every(d => ui.selected.has(d.id)); return `<button class="btn sec" data-act="selAll">${alle ? 'Keine' : 'Alle'}</button>`; })()}<button class="btn sec" data-act="bulkLinie" ${sel ? '' : 'disabled'}>Linie zuweisen</button><button class="btn ok" data-act="bulk" ${sel ? '' : 'disabled'}>Alles OK</button><button class="btn sec bad-l" data-act="delDevs" ${sel ? '' : 'disabled'}>Löschen</button><button class="btn sec" data-act="selMode">Fertig</button>`
     : c.closed?.at ? `<span class="hint ok">${ICON.check} Abgeschlossen am ${fmtD(c.closed.at)}</span><button class="btn sec" data-act="reopen">Wieder öffnen</button><button class="btn pri" data-act="go" data-view="done">${ARTEN[c.art].flow ? 'Bericht &amp; CE-Übertragung' : 'Bericht'}</button>`
     : sg === 1 ? `<span class="hint bad">${ICON.warn} ${hint}</span><button class="btn" disabled>${ICON.lock} Übergabe-Check</button>`
     : `<span class="hint ok">${ICON.check} ${sg === 2 ? 'Alle Geräte erledigt' : 'Übergabe erledigt'}</span>${sg === 3 ? '<button class="btn sec" data-act="goUe">Übergabe-Check</button>' : ''}<button class="btn pri" data-act="${sg === 2 ? 'goUe' : 'goSign'}">${sg === 2 ? 'Zum Übergabe-Check' : 'Zum Abschluss'}</button>`;
@@ -742,7 +745,7 @@ V.device = () => {
       <div class="yn">${yn('ja', 'Ja, bestanden', 'ok')}${yn('nein', 'Nein, durchgefallen', 'bad')}</div></div>`;
     if ((!needsPassQ(c, d) || d.pass) && devFail(c, d) && flowOf(c, d)) mitte += ceCard(c, d, locked);
     if (!mitte) mitte = `<div class="card row"><span class="dot ok">${ICON.check}</span><b class="grow">Alle Schritte erledigt</b></div>`;
-    if (d.bulk) mitte += `<div class="lockinfo">${ICON.lock}<span>Per Sammel-Abschluss „Alles OK“ erledigt (${fmtDT(d.bulk)}). Steht so im Bericht.</span></div>`;
+    if (d.bulk) mitte += `<div class="lockinfo">${ICON.lock}<span class="grow">Per Sammel-Abschluss „Alles OK“ erledigt (${fmtDT(d.bulk)}), ohne Fotos. Steht so im Bericht.</span>${locked ? '' : '<button class="btn sec small" data-act="bulkWeg">Aufheben</button>'}</div>`;
     const nextOpen = c.devices.find(x => !devDone(c, x) && x.id !== d.id);
     bar = devDone(c, d) ? `<div class="hint row">${badge(devStatus(c, d))}<span class="small muted">${flowOf(c, d) ? `Flow in CE: <b>${esc(flowOf(c, d))}</b>` : ''}</span></div><button class="btn sec" data-act="go" data-view="case">Zur Geräteliste</button>${nextOpen ? `<button class="btn pri" data-act="openDev" data-id="${nextOpen.id}">Nächstes Gerät</button>` : ''}`
       : `<span class="hint bad">${ICON.warn} ${needsPassQ(c, d) && !d.pass ? 'Bestanden: Ja oder Nein' : 'Noch die drei CE-Texte ausfüllen'}</span>`;
@@ -1068,15 +1071,26 @@ const ACT = {
   },
   selMode() { ui.selecting = !ui.selecting; ui.selected.clear(); render(); },
   sel(ds) { ui.selected.has(ds.id) ? ui.selected.delete(ds.id) : ui.selected.add(ds.id); render(); },
+  // Alle noch nicht angefangenen Geräte auswählen (einzelne lassen sich danach wieder abwählen); nochmal tippen = keine
+  selAll() { const c = cur(), off = c.devices.filter(d => !devStarted(c, d)); if (off.length && off.every(d => ui.selected.has(d.id))) ui.selected.clear(); else off.forEach(d => ui.selected.add(d.id)); render(); },
   async bulk() {
     const c = cur(); const sel = c.devices.filter(d => ui.selected.has(d.id) && !devStarted(c, d));
     if (!sel.length) { toast('Nur Geräte auswählen, die noch nicht angefangen sind'); return; }
-    if (sel.some(d => stepsFor(c, d).some(s => s.photo))) { toast('Mindestens ein Gerät hat Pflichtfotos in der Checkliste – bitte einzeln'); return; }
-    const r = await modal(`<h2>Alles OK für ${sel.length} Gerät(e)?</h2><div>Alle Prüfpunkte werden mit „OK“ abgeschlossen und im Bericht als Sammel-Abschluss markiert. Nur machen, wenn du jedes Gerät tatsächlich geprüft hast.</div>
+    // Pflichtfotos entfallen beim Sammel-Abschluss (Entscheidung Sven 18.12.2026), der Grund steht am Schritt
+    const skip = c.devices.filter(d => ui.selected.has(d.id)).length - sel.length, teile = sel.some(d => stepsFor(c, d).some(s => s.type === 'parts'));
+    const r = await modal(`<h2>Alles OK für ${nOf(sel.length, 'Gerät', 'Geräte')}?</h2><div>Alle Schritte werden mit „OK“ abgeschlossen, <b>ohne Fotos</b>, und im Bericht als Sammel-Abschluss markiert. Nur machen, wenn du jedes Gerät tatsächlich geprüft hast.</div>
+      ${teile ? '<div class="small muted">Ersatzteile: Es wird „Keine Teile“ eingetragen. Wurden Teile verbaut, das Gerät danach einzeln öffnen.</div>' : ''}${skip ? `<div class="small muted">${nOf(skip, 'Gerät ist', 'Geräte sind')} schon angefangen und ${skip === 1 ? 'bleibt' : 'bleiben'} außen vor.</div>` : ''}
       <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn ok" data-m="ok">Alles OK</button></div>`);
     if (!r) return; const now = Date.now();
-    sel.forEach(d => { d.bulk = now; stepsFor(c, d).forEach(s => d.ans[s.id] = { st: 'ok', doneAt: now }); });
+    sel.forEach(d => { d.bulk = now; stepsFor(c, d).forEach(s => d.ans[s.id] = s.type === 'parts' ? { st: 'none', doneAt: now } : { st: 'ok', doneAt: now, ...(s.photo ? { noPhoto: { on: true, reason: 'Sammel-Abschluss' } } : {}) }); });
     ui.selecting = false; ui.selected.clear(); save(); render(); toast(`${sel.length} Gerät(e) abgeschlossen`);
+  },
+  // Sammel-Abschluss für ein Gerät zurücknehmen, dann einzeln abarbeiten
+  async bulkWeg() {
+    const c = cur(), d = curDev(); if (!d?.bulk) return;
+    const r = await modal(`<h2>Sammel-Abschluss aufheben?</h2><div>Alle Schritte von <b>${esc(d.sn)}</b> werden wieder offen, dann arbeitest du das Gerät einzeln ab.</div>
+      <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok">Aufheben</button></div>`);
+    if (!r) return; delete d.bulk; delete d.pass; d.ans = {}; save(); render();
   },
   openDev(ds) {
     const c = cur();
@@ -1362,7 +1376,9 @@ function devPhotos(c, d) {
 }
 function devFinding(c, d) {
   const parts = stepsFor(c, d).filter(s => d.ans[s.id]?.st === 'nok').map(s => { const a = d.ans[s.id]; const rec = a.reason && s.rec?.[a.reason]; return `${s.q.split(' (')[0]}: ${[a.reason, a.note].filter(Boolean).join(' – ') || 'nicht OK'}${rec ? '. Empfehlung: ' + rec.replace(/\.$/, '') : ''}`; });
-  stepsFor(c, d).filter(s => d.ans[s.id]?.noPhoto?.on).forEach(s => parts.push(`Kein Foto bei „${s.q}“ (${d.ans[s.id].noPhoto.reason})`));
+  // Sammel-Abschluss: ein Vermerk statt „Kein Foto bei …“ für jeden Schritt
+  stepsFor(c, d).filter(s => d.ans[s.id]?.noPhoto?.on && !(d.bulk && d.ans[s.id].noPhoto.reason === 'Sammel-Abschluss')).forEach(s => parts.push(`Kein Foto bei „${s.q}“ (${d.ans[s.id].noPhoto.reason})`));
+  if (d.bulk) parts.push('Sammel-Abschluss „Alles OK“ ohne Fotos');
   return parts.join('. ');
 }
 // Kurz halten lohnt erst bei vielen Geräten: bei kleinen Einsätzen bekommt jedes Gerät seine Karte
