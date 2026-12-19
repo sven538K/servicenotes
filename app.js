@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.10.0';
+const APP_VERSION = '0.10.1';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -124,7 +124,7 @@ const mitFam = c => !!ARTEN[c.art].geraete;
 const KAL_STEPS = ['kal', 'zert', 'aufkleber'];
 const stepInArt = (art, s) => art === 'w' ? s.nur !== 'k' && !KAL_STEPS.includes(s.id) : art === 'k' ? s.nur !== 'w' && s.type !== 'parts' : true;
 // [Text im Bericht, Beschriftung]
-const PROD_REASONS = [['Keine Produktion am Einsatztag', 'Keine Produktion'], ['Produktionsmaterial fehlte', 'Material fehlte'], ['Anlage war nicht hochgefahren', 'Anlage war aus'], ['Kunde wollte nicht warten', 'Kunde wollte nicht warten'], ['Sonstiges', 'Sonstiges']];
+const PROD_REASONS = [['Keine Produktion während des Einsatzes', 'Keine Produktion'], ['Produktionsmaterial fehlte', 'Material fehlte'], ['Anlage war nicht hochgefahren', 'Anlage war aus'], ['Kunde wollte nicht warten', 'Kunde wollte nicht warten'], ['Sonstiges', 'Sonstiges']];
 // Ersatz für den Produktionstest. Prüfstifte und Kalibrierung gibt es nur bei Einsätzen mit Kalibrierung
 const KEIN_ERSATZ = 'Kein Ersatztest möglich';
 const mitKal = c => c.art === 'wk' || c.art === 'k';
@@ -394,6 +394,7 @@ const famInterval = (c, fam) => c.intervals?.byFam?.[fam] ?? c.intervals?.def ??
 const intervalFor = (c, d) => d.interval ?? c.intervals?.bySn?.[d.sn] ?? famInterval(c, d.fam);
 // Nach dem Wiederöffnen behält ein korrigierter Schritt seine ursprüngliche Zeit, sonst verschiebt sich die nächste Prüfung
 const fertigAt = a => cur().wieder && a.war || Date.now();
+const geprueft = d => lastDone(d) ? fmtD(lastDone(d)) : '–';
 const lastDone = d => Math.max(0, d.direkt?.at || 0, ...Object.values(d.ans).map(a => a.doneAt || 0));
 function nextDue(c, d) { const b = new Date(lastDone(d) || startOf(c) || Date.now()); b.setDate(1); b.setMonth(b.getMonth() + intervalFor(c, d)); return `${pad(b.getMonth() + 1)}/${b.getFullYear()}`; }
 const dueText = (c, d) => devStatus(c, d) === 'fail' ? 'nach Reparatur' : nextDue(c, d);   // nicht bestanden: kein Datum, das „in Ordnung bis“ vortäuscht
@@ -406,8 +407,10 @@ const nachherOk = c => !nachherPflicht(c) || zustandOk(c.zustand.nachher);
 function stage(c) {
   if (c.closed?.at) return 4;
   if (!c.devices.length || !c.devices.every(d => devDone(c, d)) || !nachherOk(c)) return 1;   // gilt auch nach dem Wiederöffnen
-  return c.ue?.doneAt ? 3 : 2;
+  return 3;
 }
+// Übergabe ist freiwillig: im Bericht nur, wenn sie ausgefüllt und nicht abgewählt ist (c.ueAn === false)
+const uebAn = c => !!c.ue?.doneAt && c.ueAn !== false && (!!c.closed?.at || !ueMissing(c.ue).length);
 function ueMissing(u) {
   const m = [];
   if (!u.funk) m.push('Funktionstest: Ja oder Nein');
@@ -426,11 +429,11 @@ function ueMissing(u) {
 }
 function ueSentence(c) {
   const u = c.ue || {}; if (c.closed?.at && u.sentence) return u.sentence;
-  const d = fmtD(u.am || u.doneAt || Date.now()); const p = [];
+  const p = [];
   if (u.funk === 'ja') p.push('Ein Funktionstest wurde durchgeführt.');
   if (u.funk === 'nein') p.push(`Ein Funktionstest war nicht möglich: ${u.funkText || '…'}.`);
-  if (u.prod === 'ja') p.push(`Die Geräte wurden am ${d} unter realen Produktionsbedingungen getestet.`);
-  if (u.prod === 'nein') { const g = u.prodReason === 'Sonstiges' ? (u.prodText || '…') : (u.prodReason || '…'); p.push(`Ein Test unter realen Produktionsbedingungen war am ${d} nicht möglich (Grund: ${g}).`);
+  if (u.prod === 'ja') p.push('Die Geräte wurden unter realen Produktionsbedingungen getestet.');
+  if (u.prod === 'nein') { const g = u.prodReason === 'Sonstiges' ? (u.prodText || '…') : (u.prodReason || '…'); p.push(`Ein Test unter realen Produktionsbedingungen war nicht möglich (Grund: ${g}).`);
     const e = ersatzTxt(u); if (e === KEIN_ERSATZ) p.push('Auch ein Ersatztest war nicht möglich.'); else if (e || u.funk !== 'nein') p.push(`Ersatzweise: ${e || '…'}.`); }
   p.push('Die Geräte wurden im dokumentierten Zustand übergeben.');
   return p.join(' ');
@@ -701,8 +704,8 @@ const caseBar = c => {
   const hint = !n ? 'Noch keine Geräte' : done < n ? `Noch ${n - done} Gerät${n - done === 1 ? '' : 'e'} offen` : 'Noch: Kundenzustand nachher';
   const bar = ui.selecting && ui.ctab === 'dev' && ui.view === 'case' ? `<b class="hint nowrap">${sel} ausgewählt</b>${(() => { const off = cur().devices.filter(d => !devStarted(cur(), d)); const alle = off.length && off.every(d => ui.selected.has(d.id)); return `<button class="btn sec" data-act="selAll">${alle ? 'Keine' : 'Alle'}</button>`; })()}<button class="btn sec" data-act="bulkLinie" ${sel ? '' : 'disabled'}>Linie zuweisen</button><button class="btn ok" data-act="bulk" ${sel ? '' : 'disabled'}>Bestanden</button><button class="btn sec bad-l" data-act="delDevs" ${sel ? '' : 'disabled'}>Löschen</button><button class="btn sec" data-act="selMode">Fertig</button>`
     : c.closed?.at ? `<span class="hint ok">${ICON.check} Abgeschlossen am ${fmtD(c.closed.at)}</span><button class="btn sec" data-act="reopen">Wieder öffnen</button><button class="btn pri" data-act="go" data-view="done">${ARTEN[c.art].flow ? 'Bericht &amp; CE-Übertragung' : 'Bericht'}</button>`
-    : sg === 1 ? `<span class="hint bad">${ICON.warn} ${hint}</span><button class="btn" disabled>${ICON.lock} Übergabe-Check</button>`
-    : `<span class="hint ok">${ICON.check} ${sg === 2 ? 'Alle Geräte erledigt' : 'Übergabe erledigt'}</span>${sg === 3 ? '<button class="btn sec" data-act="goUe">Übergabe-Check</button>' : ''}<button class="btn pri" data-act="${sg === 2 ? 'goUe' : 'goSign'}">${sg === 2 ? 'Zum Übergabe-Check' : 'Zum Abschluss'}</button>`;
+    : sg === 1 ? `<span class="hint bad">${ICON.warn} ${hint}</span><button class="btn" disabled>${ICON.lock} Zum Abschluss</button>`
+    : `<span class="hint ok">${ICON.check} Alle Geräte erledigt</span><button class="btn pri" data-act="goSign">Zum Abschluss</button>`;
   return `<div class="bar">${bar}</div>`;
 };
 V.case = () => { const c = cur(); return topbar(c.kunde || c.parent || 'Einsatz', 'home') + `<main class="wrap">${bkBanner()}${caseTabs(c, ui.ctab)}${CT[ui.ctab](c)}</main>${caseBar(c)}`; };
@@ -810,12 +813,12 @@ V.device = () => {
 };
 
 V.ue = () => {
-  const c = cur(); const u = c.ue; const locked = !!u.doneAt;
+  const c = cur(); const u = c.ue; const locked = !!(c.closed?.at && u.doneAt);
   const yn = (f, val) => `<div class="yn"><button class="btn ${val === 'ja' ? 'ok' : 'sec'}" ${locked ? 'disabled' : ''} data-act="ue" data-f="${f}" data-v="ja">Ja</button><button class="btn ${val === 'nein' ? 'warn' : 'sec'}" ${locked ? 'disabled' : ''} data-act="ue" data-f="${f}" data-v="nein">Nein</button></div>`;
   const miss = ueMissing(u), nw = nachweisArt(u);
   const chips = (list, on, attr) => `<div class="chips">${list.map(([k, n]) => `<button class="chip ${k === on ? 'on' : ''}" ${locked ? 'disabled' : ''} ${attr} data-v="${esc(k)}">${esc(n)}</button>`).join('')}</div>`;
   const frage = (t, f, val, mehr, cls = '') => `<div class="card stack ${cls}"><h2>${t}</h2>${yn(f, val)}${mehr}</div>`;
-  return topbar('Übergabe-Check', 'case') + `<main class="wrap ue"><div class="two">
+  return topbar('Übergabe', 'sign') + `<main class="wrap ue"><div class="two">
     <div class="spalte">${frage('Funktionstest durchgeführt?', 'funk', u.funk, u.funk === 'nein' ? `<label class="field">Warum nicht? (Pflicht)<input class="inp" data-bind="ue.funkText" value="${esc(u.funkText)}" ${locked ? 'disabled' : ''}></label>` : '')}
     ${frage('Unter realen Produktionsbedingungen getestet?', 'prod', u.prod, u.prod === 'nein' ? `<div class="field">Warum nicht? (Pflicht)${chips(PROD_REASONS, u.prodReason, 'data-act="ue" data-f="prodReason"')}</div>
       ${u.prodReason === 'Sonstiges' ? `<label class="field">Beschreibung<input class="inp" data-bind="ue.prodText" value="${esc(u.prodText)}" ${locked ? 'disabled' : ''}></label>` : ''}
@@ -828,9 +831,12 @@ V.ue = () => {
     <div class="card stack"><div class="lbl">So steht's im Bericht</div><div class="quote" id="ue-sentence">„${esc(ueSentence(c))}“</div></div></div>
   </div></main>
   <div class="bar"><span class="hint ${miss.length ? 'bad' : 'ok'}" id="ue-hint">${locked ? ICON.check + ' Abgeschlossen ' + fmtT(u.doneAt) : miss.length ? ICON.warn + ' ' + esc(miss[0]) + (miss.length > 1 ? ` (+${miss.length - 1})` : '') : ICON.check + ' Alles vollständig'}</span>
-    ${locked ? `${c.closed?.at ? '' : '<button class="btn sec" data-act="ueReopen">Bearbeiten</button>'}<button class="btn pri" data-act="goSign">Zum Abschluss</button>` : `<button class="btn ${miss.length ? '' : 'ok'}" ${miss.length ? 'disabled' : ''} data-act="ueDone" id="ue-btn">Übergabe abschließen</button>`}</div>`;
+    ${locked ? '<button class="btn pri" data-act="go" data-view="done">Zum Bericht</button>' : `<button class="btn ${miss.length ? '' : 'ok'}" ${miss.length ? 'disabled' : ''} data-act="ueDone" id="ue-btn">Übernehmen</button>`}</div>`;
 };
 
+// Schalter vor dem PDF: Übergabe im Bericht ja/nein. Noch nicht ausgefüllt → erst die Fragen
+const ueCard = c => { const an = uebAn(c); return `<div class="card stack"><div class="row"><h2 class="grow">Übergabe im Bericht</h2><button class="sw ${an ? 'on' : ''}" role="switch" aria-checked="${an}" aria-label="Übergabe im Bericht" data-act="ueSchalter"></button></div>
+    ${an ? `<div class="quote small">${esc(ueSentence(c))}</div>${c.closed?.at ? '' : '<button class="btn sec" data-act="goUe">Bearbeiten</button>'}` : '<div class="small muted">Freiwillig: Funktionstest, Produktionsbedingungen, Nachweis.</div>'}</div>`; };
 function counts(c) { const r = { ok: 0, note: 0, fail: 0 }; c.devices.forEach(d => r[devStatus(c, d)] = (r[devStatus(c, d)] || 0) + 1); return r; }
 
 V.sign = () => {
@@ -838,9 +844,9 @@ V.sign = () => {
   if (c.closed?.at) return V.done();
   return topbar('Abschluss', 'case') + `<main class="wrap">
     <div><h1>Einsatz abschließen</h1><div class="muted small">Danach gibt es den Bericht. Wenn etwas nicht stimmt, kannst du den Einsatz wieder öffnen.</div></div>
-    <div class="card stack"><div class="lbl">Zusammenfassung</div>
-      <div class="grid3"><div class="val ok" style="outline:0"><b>${k.ok}</b><small>OK</small></div><div class="val" style="background:var(--warnbg)"><b style="color:var(--warnfg)">${k.note}</b><small>OK mit Hinweis</small></div><div class="val bad" style="outline:0"><b>${k.fail}</b><small>nicht bestanden</small></div></div>
-      <div class="quote small">${esc(ueSentence(c))}</div></div>
+    <div class="two"><div class="card stack"><div class="lbl">Zusammenfassung</div>
+      <div class="grid3"><div class="val ok" style="outline:0"><b>${k.ok}</b><small>OK</small></div><div class="val" style="background:var(--warnbg)"><b style="color:var(--warnfg)">${k.note}</b><small>OK mit Hinweis</small></div><div class="val bad" style="outline:0"><b>${k.fail}</b><small>nicht bestanden</small></div></div></div>
+    ${ueCard(c)}</div>
   </main>
   <div class="bar"><span class="hint muted">Danach: PDF${ARTEN[c.art].flow ? ' + CE-Übertragung' : ''}</span><button class="btn ok" data-act="doClose">Einsatz abschließen</button></div>`;
 };
@@ -857,6 +863,7 @@ V.done = () => {
   const R = {
     bericht: () => `<div class="two"><div class="spalte"><div class="card stack ok-o"><div class="row"><span class="dot ok">${ICON.check}</span><h2 class="grow">Abgeschlossen</h2><button class="btn sec" data-act="reopen">Wieder öffnen</button></div>
       <div class="small muted">Abgeschlossen am ${fmtDT(c.closed.at)} · ${k.ok} OK, ${k.note} mit Hinweis, ${k.fail} nicht bestanden</div><button class="btn pri" data-act="pdf">PDF-Bericht teilen / speichern</button></div>
+    ${ueCard(c)}
     ${bk.dirtySince ? `<div class="card stack late-o"><h2>Einsatz sichern</h2><div class="small muted">Dieser Stand liegt bisher nur auf dem iPad. Am besten jetzt gleich sichern.</div><button class="btn sec" data-act="backup">Alles sichern (eine Datei)</button></div>` : ''}</div>
     <div class="card stack"><h2>${mitFlow ? 'CE-Übertragung' : 'Geräteliste'}</h2>
       ${Object.entries(byFlow).map(([f, list]) => `<div class="row"><b class="grow mono">${esc(f)}</b><span class="badge ${f.includes('failed') || f.includes('defective') ? 'b-def' : 'b-ok'}">${list.length} Gerät${list.length === 1 ? '' : 'e'}</span></div>`).join('')}
@@ -1193,12 +1200,12 @@ const ACT = {
     const list = ctxObj(ds.ctx).photos; list.splice(list.indexOf(ds.id), 1); await DB.del('photos', ds.id); save(); render();
   },
   noPhoto(ds) { const o = ctxObj(ds.ctx); o.noPhoto = o.noPhoto?.on ? { on: false, reason: '' } : { on: true, reason: '' }; save(); render(); },
-  goUe() { if (stage(cur()) < 2) return; go('ue'); },
+  goUe() { if (stage(cur()) < 3) return; go('ue'); },
+  ueSchalter() { const c = cur(), an = uebAn(c); c.ueAn = !an; if (!an && !uebAn(c)) return go('ue'); save(); render(); },
   goSign() { if (stage(cur()) < 3) return; go('sign'); },
   ue(ds) { const u = cur().ue; u[ds.f] = ds.v; if (ds.f === 'funk' && ds.v === 'nein') { delete u.ersatzArt; delete u.ersatz; } save(); render(); },
   nachweis(ds) { cur().ue.noPhoto = ds.v === 'foto' ? { on: false, reason: '' } : { on: true, art: ds.v, reason: NACHWEIS_TXT[ds.v] || '' }; save(); render(); },
-  ueDone() { const u = cur().ue; if (ueMissing(u).length) return; u.doneAt = Date.now(); u.sentence = ueSentence(cur()); save(); go('sign'); },
-  ueReopen() { if (cur().closed?.at) return; delete cur().ue.doneAt; save(); render(); },
+  ueDone() { const u = cur().ue; if (ueMissing(u).length) return; u.doneAt = Date.now(); delete u.sentence; u.sentence = ueSentence(cur()); cur().ueAn = true; save(); go('sign'); },
   async doClose() {
     const c = cur();
     // Die Firma kommt nicht aus der Excel-Liste: ohne Namen wäre der Bericht nach dem Abschluss nicht mehr zu retten
@@ -1213,7 +1220,7 @@ const ACT = {
       <div class="stack"><button class="btn ok" data-m="alt">Nur korrigiert, es bleibt beim ${fmtD(tag)}</button><button class="btn sec" data-m="ok">Heute weitergearbeitet, Ende ist ${fmtD(Date.now())}</button><button class="btn ghost" data-m="cancel">Zurück</button></div>`
       : `<h2>Einsatz abschließen?</h2><div>Danach kannst du den Bericht verschicken.</div>
       <div class="grid2"><button class="btn sec" data-m="cancel">Zurück</button><button class="btn ok" data-m="ok">Abschließen</button></div>`);
-    if (!r) return; const now = Date.now(); if (r.action === 'ok' && spaeter) c.ue.am = c.ue.doneAt;
+    if (!r) return; const now = Date.now();
     c.ue.sentence = ueSentence(c); c.closed = { at: now, tag: r.action === 'alt' ? tag : now }; await save(c, true); go('done');
   },
   async backup() {
@@ -1240,7 +1247,7 @@ const ACT = {
     const c = cur(); if (!c.closed?.at) return;
     const r = await modal(`<h2>Einsatz wieder öffnen?</h2><div>Er liegt dann wieder in der Übersicht und du kannst alles ändern. Danach schließt du ihn neu ab und bekommst einen neuen Bericht.</div><div class="small muted">Schon verschickte Berichte ändern sich nicht.</div>
       <div class="grid2"><button class="btn sec" data-m="cancel">Zurück</button><button class="btn pri" data-m="ok">Wieder öffnen</button></div>`);
-    if (!r) return; c.wieder = { at: c.closed.at, tag: c.closed.tag || c.closed.at }; c.ue.am = c.ue.am || c.ue.doneAt; c.closed = null;
+    if (!r) return; c.wieder = { at: c.closed.at, tag: c.closed.tag || c.closed.at }; c.closed = null;
     await save(c, true); ui.tab = 'home'; ui.ctab = 'dev'; go('case');
   },
   // Lange drücken auf einen Einsatz: Archivieren / Zurückholen (nur abgeschlossene) und Löschen
@@ -1511,7 +1518,11 @@ async function renderPdf(c, pageRef) {
     R(M + w + 6, y - 8, CW - w - 6 - (right ? F.widthOfTextAtSize(right, 7.5) + 10 : 0), 1.2, C.l); if (right) T(right, A4[0] - M, y - 10.5, { right: true, s: 7.5, c: C.g }); y -= 23; };
   const sectionTitle = (t) => { T(t, M, y - 13, { b: true, s: 13 }); y -= 24; };
 
-  const k = counts(c); const devs = c.devices;
+  const k = counts(c);
+  // Reihenfolge im Bericht: Gerätetyp, dann Seriennummer (bei Linien innerhalb der Linie)
+  const famPos = d => { const i = (c.checklist.families || []).findIndex(f => f.id === d.fam); return i < 0 ? 999 : i; };
+  const nat = (a, b) => (a || '').localeCompare(b || '', 'de', { numeric: true });
+  const devs = [...c.devices].sort((a, b) => famPos(a) - famPos(b) || nat(a.typ, b.typ) || nat(a.sn, b.sn));
   const groupKey = d => d.linie || (mitFam(c) ? famObj(c, d.fam)?.name : 'Geräte') || 'Geräte';
   const hasLines = devs.some(d => d.linie);
   const groups = []; devs.forEach(d => { const g = hasLines ? (d.linie || 'Ohne Linie') : groupKey(d); let e = groups.find(x => x.name === g); if (!e) groups.push(e = { name: g, devs: [] }); e.devs.push(d); });
@@ -1523,18 +1534,18 @@ async function renderPdf(c, pageRef) {
   /* ---------- Seite 1: Deckblatt */
   newPage(SUB1);
   T(ARTEN[c.art].name, M, y - 24, { b: true, s: 25 }); y -= 40;
-  T(`Zustand Ihrer Messtechnik · ${c.kunde || ''} · ${dateStr}`, M, y - 2, { s: 10.5, c: C.g }); y -= 26;
+  T([c.kunde, dateStr].filter(Boolean).join(' · '), M, y - 2, { s: 10.5, c: C.g }); y -= 26;
   const kp = [[devs.length, 'Geräte geprüft', null, C.k], [k.ok, 'Bestanden', 'ok', C.k], [k.note || 0, 'Mit Hinweis', 'note', C.y], [k.fail || 0, 'Nicht bestanden', 'fail', C.red]];
   const kw = (CW - 3 * 16) / 4;
   kp.forEach(([n, l, ic, col], i) => { const x = M + i * (kw + 16); R(x, y - 3, kw, 3, col); T(String(n || 0), x, y - 30, { b: true, s: 24 }); if (ic) icon(ic, x, y - 45, 8); T(l, x + (ic ? 12 : 0), y - 44, { s: 8.5, c: C.g }); });
   y -= 62;
   // Infobox
-  const colW = (CW - 32) / 3; const u = c.ue || {};
-  const zustandTxt = ['vorher', 'nachher'].filter(k => (c.zustand[k].photos || []).length).join(' / ');
+  const u = c.ue || {}, ueAn = uebAn(c), sp = ueAn ? 3 : 2, colW = (CW - 20 - sp * 4) / sp;
+  const zustandTxt = ['vorher', 'nachher'].filter(k => (c.zustand[k].photos || []).length).join(' / '), zustandSatz = zustandTxt && `Kundenzustand ${zustandTxt} dokumentiert`;
   const infoCols = [
     ['KUNDE', [[c.kunde || '–', true], ...addrLines(c).map(l => [l]), [c.land], ...(c.ap ? [['Ansprechpartner: ' + c.ap]] : KONTAKTE.filter(([k]) => c[k]?.name).map(([k, l]) => [`${l}: ${c[k].name}`]))]],
-    ['EINSATZ', [[ARTEN[c.art].name], [dateStr], [c.times.ende ? `Ankunft ${fmtT(tv(c.times.ankunft))} · Ende ${fmtT(tv(c.times.ende))}` : ''], ['Techniker: ' + (settings.name || '–')]]],
-    ['ÜBERGABE', [[u.funk === 'ja' ? 'Funktionstest durchgeführt' : 'Kein Funktionstest: ' + (u.funkText || '')], [u.prod === 'ja' ? 'Test unter Produktionsbedingungen: Ja' : 'Test unter Produktionsbedingungen: Nein'], ...(u.prod === 'nein' ? [['Grund: ' + (u.prodReason === 'Sonstiges' ? u.prodText : u.prodReason)], [ersatzTxt(u) === KEIN_ERSATZ ? KEIN_ERSATZ : ersatzTxt(u) && 'Ersatzweise: ' + ersatzTxt(u)]] : []), [zustandTxt ? `Kundenzustand ${zustandTxt} dokumentiert` : '']]]];
+    ['EINSATZ', [[ARTEN[c.art].name], [dateStr], [c.times.ende ? `Ankunft ${fmtT(tv(c.times.ankunft))} · Ende ${fmtT(tv(c.times.ende))}` : ''], ['Techniker: ' + (settings.name || '–')], ...(ueAn ? [] : [[zustandSatz]])]],
+    ...(!ueAn ? [] : [['ÜBERGABE', [[u.funk === 'ja' ? 'Funktionstest durchgeführt' : 'Kein Funktionstest: ' + (u.funkText || '')], [u.prod === 'ja' ? 'Test unter Produktionsbedingungen: Ja' : 'Test unter Produktionsbedingungen: Nein'], ...(u.prod === 'nein' ? [['Grund: ' + (u.prodReason === 'Sonstiges' ? u.prodText : u.prodReason)], [ersatzTxt(u) === KEIN_ERSATZ ? KEIN_ERSATZ : ersatzTxt(u) && 'Ersatzweise: ' + ersatzTxt(u)]] : []), [zustandSatz]]]])];
   const infoLines = infoCols.map(([, ls]) => ls.filter(l => l[0]).flatMap(([t, b]) => wrap(t, b ? FB : F, b ? 10.5 : 8.5, colW).map(w => [w, b])));
   const ih = 30 + Math.max(...infoLines.map(l => l.length)) * 12.5;
   R(M, y - ih, CW, ih, C.s);
@@ -1568,7 +1579,7 @@ async function renderPdf(c, pageRef) {
   // Handlungsbedarf
   const todo = ordered.filter(d => devStatus(c, d) !== 'ok');
   ensure(60, SUB1); sectionTitle('Handlungsbedarf & Empfehlungen');
-  if (!todo.length) { icon('ok', M, y - 10, 9); T('Keine Auffälligkeiten. Alle Geräte in funktionsfähigem Zustand übergeben.', M + 16, y - 9, { s: 9 }); y -= 22; }
+  if (!todo.length) { icon('ok', M, y - 10, 9); T(ueAn ? 'Keine Auffälligkeiten. Alle Geräte in funktionsfähigem Zustand übergeben.' : 'Keine Auffälligkeiten. Alle Geräte bestanden.', M + 16, y - 9, { s: 9 }); y -= 22; }
   for (const d of todo) {
     const st = devStatus(c, d); const lines = wrap(devFinding(c, d), F, 8.5, CW - 70); const h = 24 + lines.length * 11;
     ensure(h, SUB1); icon(st, M, y - 12, 10);
@@ -1581,7 +1592,7 @@ async function renderPdf(c, pageRef) {
   /* ---------- Gerätedetails: nur Auffälliges und Geräte mit erweitertem Umfang */
   const bigDevs = ordered.filter(d => needsBigCard(c, d));
   const SUBD = 'Gerätedetails'; let lastGroup = null;
-  const metaRow = (d, x, w) => { const items = [['LINIE', d.linie || '–'], [d.child && d.child === c.parent ? 'PARENT-CASE' : 'CHILD-CASE', d.child || '–'], ['ABGESCHLOSSEN', fmtT(lastDone(d)) + ' Uhr'], ['NÄCHSTE PRÜFUNG', dueText(c, d)]]; const cw = w / 4;
+  const metaRow = (d, x, w) => { const items = [['LINIE', d.linie || '–'], [d.child && d.child === c.parent ? 'PARENT-CASE' : 'CHILD-CASE', d.child || '–'], ['GEPRÜFT AM', geprueft(d)], ['NÄCHSTE PRÜFUNG', dueText(c, d)]]; const cw = w / 4;
     items.forEach(([l, v], i) => { T(l, x + i * cw, y, { b: true, s: 6.3, c: C.g }); T(v, x + i * cw, y - 11, { s: 8.5, b: i === 3, max: cw - 4 }); }); };
   const cardHead = (d, st, h) => { R(M, y - h, CW, h, C.k); const nb = num.get(d.id); R(M + 8, y - h + (h - 14) / 2, 22, 14, C.y); T(nb, M + 19, y - h + (h - 14) / 2 + 4, { center: true, b: true, s: 8.5 });
     let x = M + 38; x += T(d.typ || 'Gerät', x, y - h / 2 - 4, { b: true, s: h > 22 ? 11 : 10, c: C.w }); T(snTxt(d), x + 8, y - h / 2 - 3.5, { s: 8.5, c: C.mid }); badge(st, A4[0] - M - 8, y - h / 2 - 7); };
@@ -1591,7 +1602,7 @@ async function renderPdf(c, pageRef) {
     const st = devStatus(c, d); const photos = devPhotos(c, d); const steps = d.direkt ? [] : stepsFor(c, d);
     const lw = photos.length ? 190 : 0, rx = M + 10 + (lw ? lw + 14 : 0), rw = A4[0] - M - 10 - rx;
     const checkRows = Math.ceil(steps.length / 2);
-    const finding = st === 'ok' ? 'Keine Auffälligkeiten. Gerät in funktionsfähigem Zustand übergeben.' : devFinding(c, d);
+    const finding = st === 'ok' ? (ueAn ? 'Keine Auffälligkeiten. Gerät in funktionsfähigem Zustand übergeben.' : 'Keine Auffälligkeiten.') : devFinding(c, d);
     const pl = partsOf(c, d); const hasPartsStep = steps.some(s => s.type === 'parts');
     const fLines = wrap((st === 'fail' ? 'Handlungsbedarf: ' : st === 'note' ? 'Hinweis: ' : '') + finding + (hasPartsStep ? '\nErsatz- und Wartungsteile: ' + (pl.length ? partsTxt(pl) : 'keine') : ''), F, 8.5, rw - 20);
     const rightH = 26 + checkRows * 12.5 + 10 + fLines.length * 11 + 14;
@@ -1620,7 +1631,7 @@ async function renderPdf(c, pageRef) {
 
   /* ---------- Geräteliste (alle Geräte) */
   const SUBL = 'Geräteliste'; if (kleinerEinsatz(c)) { y -= 12; ensure(90 + devs.length * 15, SUBL); } else newPage(SUBL); sectionTitle('Geräteliste');
-  const cols = [['#', 20], ['Gerät', 118], ['Seriennummer', 92], [devs.some(d => d.child && d.child === c.parent) ? 'Case' : 'Child-Case', 82], ['Ergebnis', 100], ['Nächste Prüfung', 70], ['Details', 33]];
+  const cols = [['#', 18], ['Gerät', 102], ['Seriennummer', 82], [devs.some(d => d.child && d.child === c.parent) ? 'Case' : 'Child-Case', 74], ['Ergebnis', 94], ['Geprüft am', 50], ['Nächste Prüfung', 64], ['Seite', 31]];
   const head = () => { R(M, y - 16, CW, 16, C.k); let x = M + 5; cols.forEach(([h, w], i) => { if (i === cols.length - 1) T(h, M + CW - 5, y - 11, { right: true, b: true, s: 7.5, c: C.w }); else T(h, x, y - 11, { b: true, s: 7.5, c: C.w }); x += w; }); y -= 16; };
   head();
   for (const g of groups) {
@@ -1629,7 +1640,7 @@ async function renderPdf(c, pageRef) {
     g.devs.forEach((d, i) => {
       if (ensure(15, SUBL)) head();
       const st = devStatus(c, d); if (st !== 'ok') R(M, y - 15, CW, 15, st === 'fail' ? hex('#FBE7EA') : hex('#FFF4D6')); else if (i % 2) R(M, y - 15, CW, 15, C.s);
-      const vals = [num.get(d.id), d.typ, d.sn, d.child || '–', null, dueText(c, d), pRef(d)]; let x = M + 5;
+      const vals = [num.get(d.id), d.typ, d.sn, d.child || '–', null, geprueft(d), dueText(c, d), pRef(d).replace('S. ', '')]; let x = M + 5;
       cols.forEach(([, w], j) => { const yy = y - 10.5;
         if (j === 4) { icon(st, x, yy - 1, 7.5); T(STL[st], x + 11, yy, { s: 8, b: st === 'fail', c: st === 'fail' ? C.red : C.k }); }
         else if (j === cols.length - 1) T(vals[j], M + CW - 5, yy, { right: true, s: 8, c: C.g });
@@ -1638,7 +1649,7 @@ async function renderPdf(c, pageRef) {
     });
     y -= 6;
   }
-  y -= 6; ensure(14, SUBL); if (c.art !== 'w') T('Messwerte und Prüfmittel stehen in den Kalibrier-Zertifikaten der jeweiligen Geräte.', M, y - 8, { s: 7.5, c: C.g }); y -= 16;
+  y -= 16;
 
   /* ---------- Fotodokumentation der übrigen Geräte (kompaktes Raster) */
   const SUBF = 'Fotodokumentation';
@@ -1663,12 +1674,14 @@ async function renderPdf(c, pageRef) {
   }
 
   /* ---------- Übergabe & Protokoll */
-  const SUBU = 'Übergabe & Dokumentation'; y -= 8;
-  const ul = wrap(ueSentence(c), F, 9, CW);
-  ensure(60 + ul.length * 13 + (c.zustand.vorher.photos?.length || c.zustand.nachher.photos?.length || u.photos?.length ? 92 : 0), SUBU); sectionTitle(zustandTxt ? 'Übergabe & Kundenzustand' : 'Übergabe');
-  ul.forEach(l => { ensure(13, SUBU); T(l, M, y - 9, { s: 9 }); y -= 13; }); y -= 6;
-  const zs = [...(c.zustand.vorher.photos || []).map(p => [p, 'Vorher']), ...(c.zustand.nachher.photos || []).map(p => [p, 'Nachher']), ...(u.photos || []).map(p => [p, 'Übergabe'])];
-  const zn = [['Vorher', c.zustand.vorher], ['Nachher', c.zustand.nachher], ['Übergabe', u]].filter(([, z]) => !(z.photos || []).length && z.noPhoto?.on).map(([l, z]) => z === u ? `Funktionsnachweis: ${z.noPhoto.reason}` : `${l}: kein Foto – ${z.noPhoto.reason}`);
+  const SUBU = ueAn ? 'Übergabe & Dokumentation' : 'Dokumentation'; y -= 8;
+  const ul = ueAn ? wrap(ueSentence(c), F, 9, CW) : [], up = ueAn ? u.photos || [] : [];
+  const zs = [...(c.zustand.vorher.photos || []).map(p => [p, 'Vorher']), ...(c.zustand.nachher.photos || []).map(p => [p, 'Nachher']), ...up.map(p => [p, 'Übergabe'])];
+  const zn = [['Vorher', c.zustand.vorher], ['Nachher', c.zustand.nachher], ...(ueAn ? [['Übergabe', u]] : [])].filter(([, z]) => !(z.photos || []).length && z.noPhoto?.on).map(([l, z]) => z === u ? `Funktionsnachweis: ${z.noPhoto.reason}` : `${l}: kein Foto – ${z.noPhoto.reason}`);
+  if (ul.length || zs.length || zn.length) {
+    ensure(60 + ul.length * 13 + (zs.length ? 92 : 0), SUBU); sectionTitle(!ueAn ? 'Kundenzustand' : zustandTxt ? 'Übergabe & Kundenzustand' : 'Übergabe');
+    ul.forEach(l => { ensure(13, SUBU); T(l, M, y - 9, { s: 9 }); y -= 13; }); y -= 6;
+  }
   zn.forEach(t => { ensure(13, SUBU); T(t, M, y - 9, { s: 8.5, c: C.g }); y -= 13; });
   for (let i = 0; i < zs.length; i += 4) { ensure(100, SUBU); const w = (CW - 18) / 4; for (let j = 0; j < 4 && i + j < zs.length; j++) await photoBox(zs[i + j][0], M + j * (w + 6), y - 84, w, 84); y -= 92; }
   const log = [...(c.times.ende ? c.korrekturen || [] : []).map(x => `${fmtDT(x.at)} · Zeitkorrektur ${x.feld}: ${fmtT(x.von)} -> ${fmtT(x.auf)} (${x.grund})`), ...(c.nachtraege || []).map(n => `${fmtDT(n.at)} · Nachtrag: ${n.text}`)];
