@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.9.1';
+const APP_VERSION = '0.10.0';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -44,6 +44,8 @@ const ICON = {
   lock: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
   cam: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
   search: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#111111" stroke-width="2.2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>',
+  x: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  hin: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v9"/><path d="M12 19v.1"/></svg>',
   warn: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 3l10 18H2z"/><path d="M12 10v5"/><path d="M12 18v.5"/></svg>',
   box: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/></svg>',
   copy: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>'
@@ -251,7 +253,8 @@ function stepsFor(c, d) {
 }
 
 /* ------------------------------------------------------------ Fachlogik */
-const photoNeed = (step, a) => (step.photo || 0) + (a.st === 'nok' && step.type !== 'check' && !(step.photo > 0) ? 1 : 0);
+// Foto vom Befund ist freiwillig (der Nachweis steht im Zertifikat), Pflicht sind nur die eingeplanten Fotos
+const photoNeed = step => step.photo || 0;
 function stepMissing(step, a) {
   if (step.type === 'parts') {
     if (!a.st) return ['Teile eintragen oder „Keine Teile“ wählen'];
@@ -263,7 +266,7 @@ function stepMissing(step, a) {
     if (!a.reason && !(a.note || '').trim()) m.push('Kurz notieren, was los ist');
     else if (a.reason === 'Sonstiges' && !(a.note || '').trim()) m.push('„Sonstiges“ kurz beschreiben');
   }
-  const need = photoNeed(step, a), have = (a.photos || []).length;
+  const need = photoNeed(step), have = (a.photos || []).length;
   if (need > have) {
     if (a.noPhoto?.on) { if (!(a.noPhoto.reason || '').trim()) m.push('Grund angeben, warum kein Foto möglich ist'); }
     else m.push(need - have === 1 ? 'Noch 1 Pflichtfoto' : `Noch ${need - have} Pflichtfotos`);
@@ -272,29 +275,41 @@ function stepMissing(step, a) {
 }
 const partsOf = (c, d) => stepsFor(c, d).filter(s => s.type === 'parts').flatMap(s => d.ans[s.id]?.st === 'ok' ? (d.ans[s.id].parts || []) : []);
 const partsTxt = list => list.map(p => `${p.name}${p.qty > 1 ? ' ×' + p.qty : ''}`).join(', ');
-const stepsDone = (c, d) => stepsFor(c, d).every(s => d.ans[s.id]?.doneAt);
-const anyNok = (c, d) => stepsFor(c, d).some(s => d.ans[s.id]?.st === 'nok');
-const critNok = (c, d) => stepsFor(c, d).some(s => s.critical && d.ans[s.id]?.st === 'nok');
-const needsPassQ = (c, d) => stepsDone(c, d) && anyNok(c, d) && !critNok(c, d);
+// Laser, Lump, Centerview, Capacitance, Spark: Ergebnis direkt in der Geräteliste antippen (Wunsch Sven 19.12.2026).
+// d.direkt = { st: 'ok'|'note'|'fail', at, reason, note }, Fotos liegen in d.photos. Alle anderen Geräte laufen über die Checkliste.
+const direktArt = (c, d) => mitFam(c) && /LASER|LUMP|CENTERVIEW|CAPACITANCE|SPARK/i.test(famObj(c, d.fam)?.name || '');
+const stepsDone = (c, d) => !!d.direkt || stepsFor(c, d).every(s => d.ans[s.id]?.doneAt);
+const anyNok = (c, d) => d.direkt ? d.direkt.st !== 'ok' : stepsFor(c, d).some(s => d.ans[s.id]?.st === 'nok');
+const critNok = (c, d) => d.direkt ? d.direkt.st === 'fail' : stepsFor(c, d).some(s => s.critical && d.ans[s.id]?.st === 'nok');
+const needsPassQ = (c, d) => !d.direkt && stepsDone(c, d) && anyNok(c, d) && !critNok(c, d);
 function devFail(c, d) { return critNok(c, d) || (needsPassQ(c, d) && d.pass === 'nein'); }
 // Wartung und Reparatur haben keinen Flow, die trägt der Techniker selbst in CE ein
 const flowOf = (c, d) => ARTEN[c.art].flow?.[devFail(c, d) ? 'fail' : 'pass'] || '';
 const ceRequired = (c, d) => flowOf(c, d) === 'Device_calibration_failed';
 const ceComplete = d => ['desc', 'cause', 'sol'].every(k => (d.ce?.[k] || '').trim());
+function direktMissing(c, d) {
+  const e = d.direkt, m = []; if (!e || e.st === 'ok') return m;
+  if (!(e.note || '').trim() && (!e.reason || e.reason === 'Sonstiges')) m.push(e.reason ? '„Sonstiges“ kurz beschreiben' : 'Grund wählen oder kurz notieren');
+  if (e.st === 'fail') {
+    if (ceRequired(c, d) && !ceComplete(d)) m.push('CE-Texte ausfüllen');
+  }
+  return m;
+}
 function devDone(c, d) {
+  if (d.direkt) return !direktMissing(c, d).length;
   if (!stepsDone(c, d)) return false;
   if (needsPassQ(c, d) && !d.pass) return false;
   if (ceRequired(c, d) && !ceComplete(d)) return false;
   return true;
 }
 const caseTxt = (c, d) => d.child && d.child === c.parent ? 'Parent-Case ' + d.child : d.child;
-const devStarted = (c, d) => stepsFor(c, d).some(s => d.ans[s.id]?.st);
+const devStarted = (c, d) => !!d.direkt || stepsFor(c, d).some(s => d.ans[s.id]?.st);
 function devStatus(c, d) {
   if (!devDone(c, d)) return devStarted(c, d) ? 'run' : 'open';
   if (devFail(c, d)) return 'fail';
   return anyNok(c, d) ? 'note' : 'ok';
 }
-const STATUS = { ok: ['OK', 'b-ok'], note: ['OK mit Hinweis', 'b-rep'], fail: ['Nicht bestanden', 'b-def'], open: ['Offen', 'b-open'], run: ['In Arbeit', 'b-run'] };
+const STATUS = { ok: ['Bestanden', 'b-ok'], note: ['Mit Hinweis', 'b-rep'], fail: ['Nicht bestanden', 'b-def'], open: ['Offen', 'b-open'], run: ['In Arbeit', 'b-run'] };
 const badge = st => `<span class="badge ${STATUS[st][1]}">${STATUS[st][0]}</span>`;
 const tv = t => t ? (t.korr ?? t.t) : null;
 // Beginn der Arbeit beim Kunden (times = Zeiterfassung bis v0.4, nur noch für alte Einsätze)
@@ -379,8 +394,9 @@ const famInterval = (c, fam) => c.intervals?.byFam?.[fam] ?? c.intervals?.def ??
 const intervalFor = (c, d) => d.interval ?? c.intervals?.bySn?.[d.sn] ?? famInterval(c, d.fam);
 // Nach dem Wiederöffnen behält ein korrigierter Schritt seine ursprüngliche Zeit, sonst verschiebt sich die nächste Prüfung
 const fertigAt = a => cur().wieder && a.war || Date.now();
-const lastDone = d => Math.max(0, ...Object.values(d.ans).map(a => a.doneAt || 0));
+const lastDone = d => Math.max(0, d.direkt?.at || 0, ...Object.values(d.ans).map(a => a.doneAt || 0));
 function nextDue(c, d) { const b = new Date(lastDone(d) || startOf(c) || Date.now()); b.setDate(1); b.setMonth(b.getMonth() + intervalFor(c, d)); return `${pad(b.getMonth() + 1)}/${b.getFullYear()}`; }
+const dueText = (c, d) => devStatus(c, d) === 'fail' ? 'nach Reparatur' : nextDue(c, d);   // nicht bestanden: kein Datum, das „in Ordnung bis“ vortäuscht
 const IV_OPTS = [1, 3, 6, 12, 18, 24, 36];
 const ivSelect = (val, locked) => `<select class="inp auto" data-iv ${locked ? 'disabled' : ''}>${[...new Set([...IV_OPTS, val])].sort((a, b) => a - b).map(m => `<option value="${m}" ${val === m ? 'selected' : ''}>${m} Monat${m === 1 ? '' : 'e'}</option>`).join('')}</select>`;
 const zustandOk = z => (z?.photos || []).length > 0 || (z?.noPhoto?.on && (z.noPhoto.reason || '').trim());
@@ -567,7 +583,7 @@ V.kunden = () => {
 const curKunde = () => kundenListe().find(k => k.kunde.trim().toLowerCase() === ui.kunde);
 V.kunde = () => {
   const k = curKunde(), dueKey = s => s.slice(3) + s.slice(0, 2);
-  const l = k.list.find(c => c.closed?.at && c.devices.length), due = l && l.devices.map(d => nextDue(l, d)).sort((a, b) => dueKey(a) < dueKey(b) ? -1 : 1)[0];
+  const l = k.list.find(c => c.closed?.at && c.devices.length), due = l && l.devices.filter(d => devStatus(l, d) !== 'fail').map(d => nextDue(l, d)).sort((a, b) => dueKey(a) < dueKey(b) ? -1 : 1)[0];
   return topbar(k.kunde, 'kunden') + `<main class="wrap">
     <div class="card stack"><div class="row"><div class="grow"><h2>${esc(k.kunde)}</h2><div class="small muted">${[...addrLines(k), k.land].filter(Boolean).map(esc).join(', ') || 'Noch keine Adresse'}</div></div>${due ? `<span class="badge b-open">${ARTEN[l.art].next.split(' ')[1]} ${due}</span>` : ''}<button class="btn sec small" data-act="editKunde">Bearbeiten</button></div>${kontaktHtml(k)}</div>
     ${pg('kunde', k.list.map(c => `<div class="card case" data-act="open" data-hold="caseMenu" data-id="${c.id}"><div class="main"><b>${esc(ARTEN[c.art].name)}</b><div class="small muted">${{ done: 'erledigt ' + fmtD(c.closed?.at || 0), run: 'in Arbeit', plan: terminTxt(c) || 'geplant' }[phase(c)]} · ${esc(c.parent || 'ohne Parent-Case')}</div></div><span class="pfeil">›</span></div>`).join(''), 'cols')}</main>
@@ -634,33 +650,44 @@ const alleFertig = c => c.devices.length > 0 && c.devices.every(d => devDone(c, 
 const caseTabs = (c, on) => `<nav class="tabs">${[['dev', `Geräte ${c.devices.filter(d => devDone(c, d)).length}/${c.devices.length}`], ['reise', 'Zeiten'], ['fotos', 'Fotos'], ['info', 'Infos']]
   .map(([k, n]) => `<button class="${k === on ? 'on' : ''}" ${k === 'reise' ? 'data-act="go" data-view="reise"' : `data-act="ctab" data-k="${k}"`}>${n}</button>`).join('')}</nav>`;
 const CT = {};
+// Rechts in der Gerätezeile: offen = drei Knöpfe (Haken breit, weil am häufigsten), danach das Ergebnis als Text
+const PILLE = { ok: ['ok', 'check', 'Bestanden'], note: ['hin', 'hin', 'Mit Hinweis'], fail: ['nok', 'x', 'Nicht bestanden'] };
+function ergebnis(c, d, locked) {
+  const p = (cls, html, act = 'openDev') => `<button class="gr ${cls}" data-act="${act}" data-id="${d.id}">${html}</button>`;
+  if (devDone(c, d)) { const st = devStatus(c, d), [cls, ic, n] = PILLE[st]; return p(cls, `${ICON[ic]}${n}`, d.direkt?.st === 'ok' && !locked ? 'direktWeg' : 'openDev'); }
+  if (d.direkt) return p(PILLE[d.direkt.st][0], `${ICON[PILLE[d.direkt.st][1]]}Angaben fehlen`);
+  if (devStarted(c, d)) return p('', 'In Arbeit ›');
+  if (!direktArt(c, d) || locked) return p('', locked ? 'Offen' : 'Checkliste ›');
+  return `<div class="q">${[['ok', 'Bestanden'], ['note', 'Bestanden mit Hinweis'], ['fail', 'Nicht bestanden']].map(([st, n]) => `<button class="qb ${PILLE[st][0]}" data-act="direkt" data-id="${d.id}" data-st="${st}" aria-label="${n}">${ICON[PILLE[st][1]]}</button>`).join('')}</div>`;
+}
 CT.dev = c => {
-  const locked = !!c.closed?.at, n = c.devices.length, q = ui.search.trim(), qd = digits(q), byLine = ui.group === 'linie';
+  const locked = !!c.closed?.at, n = c.devices.length, q = ui.search.trim(), qd = digits(q), bySn = ui.group === 'sn';
   let devs = c.devices.filter(d => !q || (qd && digits(d.sn).includes(qd)) || d.sn.toLowerCase().includes(q.toLowerCase()) || (d.typ || '').toLowerCase().includes(q.toLowerCase()));
   if (ui.filter === 'offen') devs = devs.filter(d => !devDone(c, d));
   if (ui.filter === 'erledigt') devs = devs.filter(d => devDone(c, d));
   if (ui.filter === 'probleme') devs = devs.filter(d => devDone(c, d) && devStatus(c, d) !== 'ok');
+  if (bySn) devs = [...devs].sort((a, b) => a.sn.localeCompare(b.sn, 'de', { numeric: true }));
   const groups = {};
-  const keyOf = d => byLine ? (d.linie || '~') : (mitFam(c) ? d.fam : 'alle');
+  const keyOf = d => !bySn && mitFam(c) ? d.fam : 'alle';
   devs.forEach(d => { const k = keyOf(d); (groups[k] = groups[k] || []).push(d); });
   const famOrder = [...(c.checklist.families || []).map(f => f.id), c.checklist.fallback?.id, 'alle'];
-  const sortKeys = byLine ? (a, b) => (a === '~') - (b === '~') || a.localeCompare(b, 'de', { numeric: true }) : (a, b) => famOrder.indexOf(a) - famOrder.indexOf(b);
+  const sortKeys = (a, b) => famOrder.indexOf(a) - famOrder.indexOf(b);
   const rows = Object.keys(groups).sort(sortKeys).map(k => {
     const all = c.devices.filter(d => keyOf(d) === k);
-    const name = byLine ? (k === '~' ? 'Noch keiner Linie zugeordnet' : k) : (famObj(c, k)?.name || k);
-    const head = (byLine || mitFam(c)) ? `<div class="lbl sechead">${esc(name)} · ${all.filter(d => devDone(c, d)).length} / ${all.length} erledigt</div>` : '';
+    const name = bySn ? 'Alle Geräte' : (famObj(c, k)?.name || k);
+    const head = (bySn || mitFam(c)) ? `<div class="lbl sechead">${esc(name)} · ${all.filter(d => devDone(c, d)).length} / ${all.length} erledigt</div>` : '';
     return head + groups[k].map(d => {
       const sel = ui.selected.has(d.id);
       return `<div class="dev">${ui.selecting ? `<button class="cb ${sel ? 'on' : ''}" data-act="sel" data-id="${d.id}" aria-label="auswählen">${sel ? ICON.check : ''}</button>` : ''}
-        <div class="main" data-act="openDev" data-id="${d.id}"><div class="sn">${esc(d.sn)}</div><div class="meta">${[d.typ || 'ohne Typ', d.linie, caseTxt(c, d), d.bulk ? 'Sammel-Abschluss' : ''].filter(Boolean).map(esc).join(' · ')}</div></div>${badge(devStatus(c, d))}</div>`;
+        <div class="main" data-act="openDev" data-id="${d.id}"><div class="sn">${esc(d.sn)}</div><div class="meta">${[d.typ || 'ohne Typ', d.linie].filter(Boolean).map(esc).join(' · ')}</div></div>${ui.selecting ? badge(devStatus(c, d)) : ergebnis(c, d, locked)}</div>`;
     }).join('');
   }).join('');
   // Was gerade dran ist, steht vor (hochkant) bzw. neben (quer) der Geräteliste
   const jetzt = !locked && alleFertig(c) && !nachherOk(c) ? zustandCard(c, 'nachher') : '';
   return `<div class="${jetzt ? 'neben' : 'voll'}">${jetzt}<div class="card stack ${n ? 'fill' : ''}">${n === 0 ? `<h2>Noch keine Geräte</h2><div class="muted small">${mitFam(c) ? 'Lade die Geräteliste aus CE (Excel, unbearbeitet) oder füg Geräte einzeln hinzu.' : 'Füg das Gerät mit „+ Gerät“ hinzu.'}</div>
       ${locked ? '' : `<div class="grid2"><button class="btn sec" data-act="addDev">+ Gerät</button><label class="btn pri">CE-Liste laden (Excel)<input type="file" accept=".xlsx,.csv,text/csv" data-import hidden></label></div>`}` : `
-      <div class="filter"><div class="row"><div class="search grow">${ICON.search}<input inputmode="numeric" placeholder="Seriennummer, z. B. 0091" data-bind="search" value="${esc(ui.search)}"></div>${locked ? '' : `${mitFam(c) ? '<label class="btn sec">Excel laden<input type="file" accept=".xlsx,.csv,text/csv" data-import hidden></label>' : ''}<button class="btn sec" data-act="addDev">+ Gerät</button>`}</div>
-      <div class="row wrap-r"><nav class="tabs mini">${[['typ', 'Typ'], ['linie', 'Linie']].map(([g, l]) => `<button class="${ui.group === g ? 'on' : ''}" data-act="group" data-g="${g}">${l}</button>`).join('')}</nav>
+      <div class="filter"><div class="row"><div class="search grow">${ICON.search}<input inputmode="numeric" placeholder="Seriennummer" data-bind="search" value="${esc(ui.search)}"></div>${locked ? '' : `${mitFam(c) ? '<label class="btn sec">Excel laden<input type="file" accept=".xlsx,.csv,text/csv" data-import hidden></label>' : ''}<button class="btn sec" data-act="addDev">+ Gerät</button>`}</div>
+      <div class="row wrap-r sort"><nav class="tabs mini">${[['typ', 'Gerätetyp'], ['sn', 'Seriennummer']].map(([g, l]) => `<button class="${ui.group === g ? 'on' : ''}" data-act="group" data-g="${g}">${l}</button>`).join('')}</nav>
         ${['alle', 'offen', 'erledigt', 'probleme'].map(f => `<button class="chip ${ui.filter === f ? 'on' : ''}" data-act="filter" data-f="${f}">${f[0].toUpperCase() + f.slice(1)}</button>`).join('')}<span class="grow"></span>${locked || ui.selecting ? '' : '<button class="btn ghost" data-act="selMode">Auswählen</button>'}</div></div>
       ${pg('dev', rows || '<div class="muted small">Keine Treffer.</div>', 'devs')}`}</div></div>`;
 };
@@ -672,7 +699,7 @@ CT.info = c => `<div class="two"><div class="card stack"><div class="row"><h2 cl
 const caseBar = c => {
   const sg = stage(c), n = c.devices.length, done = c.devices.filter(d => devDone(c, d)).length, sel = ui.selected.size;
   const hint = !n ? 'Noch keine Geräte' : done < n ? `Noch ${n - done} Gerät${n - done === 1 ? '' : 'e'} offen` : 'Noch: Kundenzustand nachher';
-  const bar = ui.selecting && ui.ctab === 'dev' && ui.view === 'case' ? `<b class="hint nowrap">${sel} ausgewählt</b>${(() => { const off = cur().devices.filter(d => !devStarted(cur(), d)); const alle = off.length && off.every(d => ui.selected.has(d.id)); return `<button class="btn sec" data-act="selAll">${alle ? 'Keine' : 'Alle'}</button>`; })()}<button class="btn sec" data-act="bulkLinie" ${sel ? '' : 'disabled'}>Linie zuweisen</button><button class="btn ok" data-act="bulk" ${sel ? '' : 'disabled'}>Alles OK</button><button class="btn sec bad-l" data-act="delDevs" ${sel ? '' : 'disabled'}>Löschen</button><button class="btn sec" data-act="selMode">Fertig</button>`
+  const bar = ui.selecting && ui.ctab === 'dev' && ui.view === 'case' ? `<b class="hint nowrap">${sel} ausgewählt</b>${(() => { const off = cur().devices.filter(d => !devStarted(cur(), d)); const alle = off.length && off.every(d => ui.selected.has(d.id)); return `<button class="btn sec" data-act="selAll">${alle ? 'Keine' : 'Alle'}</button>`; })()}<button class="btn sec" data-act="bulkLinie" ${sel ? '' : 'disabled'}>Linie zuweisen</button><button class="btn ok" data-act="bulk" ${sel ? '' : 'disabled'}>Bestanden</button><button class="btn sec bad-l" data-act="delDevs" ${sel ? '' : 'disabled'}>Löschen</button><button class="btn sec" data-act="selMode">Fertig</button>`
     : c.closed?.at ? `<span class="hint ok">${ICON.check} Abgeschlossen am ${fmtD(c.closed.at)}</span><button class="btn sec" data-act="reopen">Wieder öffnen</button><button class="btn pri" data-act="go" data-view="done">${ARTEN[c.art].flow ? 'Bericht &amp; CE-Übertragung' : 'Bericht'}</button>`
     : sg === 1 ? `<span class="hint bad">${ICON.warn} ${hint}</span><button class="btn" disabled>${ICON.lock} Übergabe-Check</button>`
     : `<span class="hint ok">${ICON.check} ${sg === 2 ? 'Alle Geräte erledigt' : 'Übergabe erledigt'}</span>${sg === 3 ? '<button class="btn sec" data-act="goUe">Übergabe-Check</button>' : ''}<button class="btn pri" data-act="${sg === 2 ? 'goUe' : 'goSign'}">${sg === 2 ? 'Zum Übergabe-Check' : 'Zum Abschluss'}</button>`;
@@ -699,7 +726,7 @@ function stepBody(c, d, step, idx, a) {
   if (step.type === 'parts') return head + partsBody(step, a);
   const ohne = !!a.noPhoto?.on, fotos = (need, label) => `<div class="field">${label}${ohne && !(a.photos || []).length ? '' : photoGrid(a.photos, ohne ? 0 : need, 'ans', false)}</div>${(a.photos || []).length < need || ohne ? noPhotoBox(a.noPhoto, 'ans') : ''}`;
   const links = (step.photo ? fotos(step.photo, 'Pflichtfoto') : '') + `<div class="yn"><button class="btn ${a.st === 'ok' ? 'ok' : 'sec'}" data-act="ans" data-f="st" data-v="ok">${isCheck ? 'Ja, erledigt' : 'OK'}</button><button class="btn ${nok ? 'bad' : 'sec'}" data-act="ans" data-f="st" data-v="nok">${isCheck ? 'Nein' : 'Nicht OK'}</button></div>`
-    + (nok && !isCheck && !step.photo ? fotos(1, 'Foto vom Befund · Pflicht') : '');
+    + (nok && !isCheck && !step.photo ? fotos(0, 'Foto vom Befund (optional)') : '');
   const rechts = nok ? `<div class="followup"><div class="h">${step.critical ? 'Dieser Punkt entscheidet: Gerät gilt als nicht bestanden' : 'Auffälligkeit notieren'}</div>
       ${step.reasons ? chipsField('Was ist los?', step.reasons, 'reason', a.reason, 'ans') : ''}
       <label class="field">Notiz${step.reasons ? ' (optional, bei „Sonstiges“ Pflicht)' : ' (Pflicht)'}<input class="inp" data-bind="ans.note" value="${esc(a.note)}" placeholder="kurz und knapp"></label></div>` : '';
@@ -722,6 +749,25 @@ function ceCard(c, d, locked) {
     <textarea class="inp" data-bind="ce.${k}" ${locked ? 'disabled' : ''} placeholder="Tippen oder oben auswählen">${esc(d.ce?.[k])}</textarea></div></div>`;
 }
 
+// Geräteseite, wenn das Ergebnis direkt gesetzt wurde: Grund, Notiz, Foto und CE-Texte statt Checkliste
+function direktBody(c, d, locked) {
+  const e = d.direkt, fail = e.st === 'fail', dis = locked ? 'disabled' : '';
+  const st = stepsFor(c, d), gr = [...new Set([...st.filter(s => s.critical), ...st.filter(s => !s.critical)].flatMap(s => s.reasons || []))].filter(x => x !== 'Sonstiges');
+  const kopf = `<div class="card stack"><div class="row"><div class="grow"><h2>${esc(d.typ || 'ohne Typ')}</h2><div class="small muted">${[d.linie, caseTxt(c, d)].filter(Boolean).map(esc).join(' · ')}</div></div>${locked ? '' : `<button class="btn ghost" data-act="direktWeg" data-id="${d.id}">Zurücknehmen</button><button class="trash" data-act="delDev" aria-label="Gerät löschen">${ICON.trash}</button>`}</div>
+    <div class="erg">${['ok', 'note', 'fail'].map(k => `<button class="gr ${e.st === k ? PILLE[k][0] : ''}" ${dis} data-act="direkt" data-id="${d.id}" data-st="${k}">${ICON[PILLE[k][1]]}${PILLE[k][2]}</button>`).join('')}</div></div>`;
+  if (e.st === 'ok') return `<div class="two">${kopf}<div class="card row"><span class="dot ok">${ICON.check}</span><b class="grow">Bestanden · ${fmtDT(e.at)}</b></div></div>`;
+  const befund = `<div class="card stack"><h2>${fail ? 'Was ist los?' : 'Welcher Hinweis?'}</h2><div class="chips eng">${[...gr, 'Sonstiges'].map(x => `<button class="chip ${e.reason === x ? 'on' : ''}" ${dis} data-act="direktGrund" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+    <label class="field">Notiz${e.reason && e.reason !== 'Sonstiges' ? ' (optional)' : ''}<input class="inp" data-bind="dev.direkt.note" value="${esc(e.note)}" ${dis} placeholder="kurz und knapp"></label></div>`;
+  const foto = `<div class="card stack foto"><h2>Foto${fail ? ' vom Befund' : ''} (optional)</h2>${photoGrid(d.photos, 0, 'dev', locked)}</div>`;
+  return `<div class="two dir"><div class="spalte">${kopf}${befund}</div><div class="spalte">${foto}${fail && flowOf(c, d) ? ceCard(c, d, locked) : ''}</div></div>`;
+}
+function direktFoot(c, d) {
+  const miss = direktMissing(c, d), next = c.devices.find(x => !devDone(c, x) && x.id !== d.id);
+  const liste = `<button class="btn sec" data-act="direktListe" data-id="${d.id}">Checkliste ausfüllen</button>`;
+  return miss.length ? `<span class="hint bad">${ICON.warn} Noch: ${esc(miss.join(' · '))}</span>${liste}<button class="btn sec" data-act="go" data-view="case">Später</button>`
+    : `<span class="hint ok">${ICON.check} Vollständig</span>${liste}${next ? `<button class="btn sec" data-act="openDev" data-id="${next.id}">Nächstes Gerät</button>` : ''}<button class="btn pri" data-act="go" data-view="case">Zur Geräteliste</button>`;
+}
+
 V.device = () => {
   const c = cur(), d = curDev(); const steps = stepsFor(c, d); const locked = !!c.closed?.at;
   const idx = steps.findIndex(s => !d.ans[s.id]?.doneAt);
@@ -732,7 +778,7 @@ V.device = () => {
   const allOkLabel = nextPhotoStep === idx ? '' : nextPhotoStep > idx ? `Alles OK bis Schritt ${nextPhotoStep + 1} (${steps[nextPhotoStep].type === 'parts' ? 'Teile' : 'Foto'})` : 'Alles OK';
   const liste = steps.map((s, i) => {
     const a = d.ans[s.id] || {};
-    if (a.doneAt) return `<div class="st done"><span class="dot ${a.st === 'nok' ? 'bad' : 'ok'}">${a.st === 'nok' ? '!' : ICON.check}</span><div class="main"><div>${i + 1} · ${esc(s.q)}</div><div class="small muted">${fmtT(a.doneAt)} · ${esc(stepSummary(s, a))}${(a.photos || []).length ? ` · ${nOf(a.photos.length, 'Foto', 'Fotos')}` : ''}${a.noPhoto?.on ? ' · Foto nicht möglich' : ''}</div></div>${!locked && (c.wieder || (i === lastDone && !d.bulk)) ? `<button class="btn ghost" data-act="undoStep" data-id="${s.id}">${c.wieder ? 'ändern' : 'zurück'}</button>` : ''}</div>`;
+    if (a.doneAt) return `<div class="st done"><span class="dot ${a.st === 'nok' ? 'bad' : 'ok'}">${a.st === 'nok' ? '!' : ICON.check}</span><div class="main"><div>${i + 1} · ${esc(s.q)}</div><div class="small muted">${fmtT(a.doneAt)} · ${esc(stepSummary(s, a))}${(a.photos || []).length ? ` · ${nOf(a.photos.length, 'Foto', 'Fotos')}` : ''}${a.noPhoto?.on ? ' · Foto nicht möglich' : ''}</div></div>${!locked && (c.wieder || i === lastDone) ? `<button class="btn ghost" data-act="undoStep" data-id="${s.id}">${c.wieder ? 'ändern' : 'zurück'}</button>` : ''}</div>`;
     return `<div class="st ${i === idx ? 'now' : 'lock'}"><span class="dot ${i === idx ? 'now' : 'lock'}">${i === idx ? i + 1 : ICON.lock}</span><div class="main"><div>${i + 1} · ${esc(s.q)}</div></div></div>`;
   }).join('');
   let mitte = '', bar = '';
@@ -746,7 +792,6 @@ V.device = () => {
       <div class="yn">${yn('ja', 'Ja, bestanden', 'ok')}${yn('nein', 'Nein, durchgefallen', 'bad')}</div></div>`;
     if ((!needsPassQ(c, d) || d.pass) && devFail(c, d) && flowOf(c, d)) mitte += ceCard(c, d, locked);
     if (!mitte) mitte = `<div class="card row"><span class="dot ok">${ICON.check}</span><b class="grow">Alle Schritte erledigt</b></div>`;
-    if (d.bulk) mitte += `<div class="lockinfo">${ICON.lock}<span class="grow">Per Sammel-Abschluss „Alles OK“ erledigt (${fmtDT(d.bulk)}), ohne Fotos. Steht so im Bericht.</span>${locked ? '' : '<button class="btn sec small" data-act="bulkWeg">Aufheben</button>'}</div>`;
     const nextOpen = c.devices.find(x => !devDone(c, x) && x.id !== d.id);
     bar = devDone(c, d) ? `<div class="hint row">${badge(devStatus(c, d))}<span class="small muted">${flowOf(c, d) ? `Flow in CE: <b>${esc(flowOf(c, d))}</b>` : ''}</span></div><button class="btn sec" data-act="go" data-view="case">Zur Geräteliste</button>${nextOpen ? `<button class="btn pri" data-act="openDev" data-id="${nextOpen.id}">Nächstes Gerät</button>` : ''}`
       : `<span class="hint bad">${ICON.warn} ${needsPassQ(c, d) && !d.pass ? 'Bestanden: Ja oder Nein' : 'Noch die drei CE-Texte ausfüllen'}</span>`;
@@ -758,10 +803,10 @@ V.device = () => {
   const linien = [...new Set(c.devices.map(x => x.linie).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de', { numeric: true }));
   const info = `<div class="two"><div class="card stack"><h2>Linie</h2>${locked ? `<div>${esc(d.linie || 'Keine Linie')}</div>` : `<div class="chips">${linien.map(l => `<button class="chip ${d.linie === l ? 'on' : ''}" data-act="setLinie" data-v="${esc(l)}">${esc(l)}</button>`).join('')}<button class="chip ${d.linie ? '' : 'on'}" data-act="setLinie" data-v="">Keine Linie</button><button class="chip" data-act="newLinie">+ Linie</button></div>
       ${d.linie ? `<div class="row"><span class="small muted grow">Umbenennen oder löschen gilt für alle Geräte dieser Linie.</span><button class="btn sec" data-act="editLinie">Linie bearbeiten</button></div>` : ''}`}</div>
-    <div class="card stack"><h2>${ARTEN[c.art].next}</h2><div class="row"><b class="grow">${nextDue(c, d)}</b>${ivSelect(intervalFor(c, d), locked)}</div><div class="small muted">Gilt nur für dieses Gerät und wird für den nächsten Einsatz gemerkt.</div></div></div>`;
+    <div class="card stack"><h2>${ARTEN[c.art].next}</h2><div class="row"><b class="grow">${dueText(c, d)}</b>${ivSelect(intervalFor(c, d), locked)}</div><div class="small muted">Gilt nur für dieses Gerät und wird für den nächsten Einsatz gemerkt.</div></div></div>`;
   const fotos = `<div class="card stack fill"><div><h2>Weitere Fotos zum Gerät</h2><div class="small muted">Optional, erscheinen im Bericht.</div></div>${photoGrid(d.photos, 0, 'dev', locked, 'ph-dev')}</div>`;
-  return topbar(`SN ${d.sn}`.replace('SN SN', 'SN'), 'case') + `<main class="wrap">${tabs('dtab', [['check', 'Checkliste'], ['fotos', `Fotos${(d.photos || []).length ? ` (${d.photos.length})` : ''}`], ['info', 'Linie &amp; Intervall']], ui.dtab)}
-    ${{ check, fotos, info }[ui.dtab]}</main>${bar ? `<div class="bar">${bar}</div>` : ''}`;
+  return topbar(`SN ${d.sn}`.replace('SN SN', 'SN'), 'case') + `<main class="wrap">${tabs('dtab', [['check', d.direkt ? 'Ergebnis' : 'Checkliste'], ['fotos', `Fotos${(d.photos || []).length ? ` (${d.photos.length})` : ''}`], ['info', 'Linie &amp; Intervall']], ui.dtab)}
+    ${{ check: d.direkt ? direktBody(c, d, locked) : check, fotos, info }[ui.dtab]}</main>${d.direkt ? (locked ? '' : `<div class="bar">${direktFoot(c, d)}</div>`) : bar ? `<div class="bar">${bar}</div>` : ''}`;
 };
 
 V.ue = () => {
@@ -1075,24 +1120,37 @@ const ACT = {
   sel(ds) { ui.selected.has(ds.id) ? ui.selected.delete(ds.id) : ui.selected.add(ds.id); render(); },
   // Alle noch nicht angefangenen Geräte auswählen (einzelne lassen sich danach wieder abwählen); nochmal tippen = keine
   selAll() { const c = cur(), off = c.devices.filter(d => !devStarted(c, d)); if (off.length && off.every(d => ui.selected.has(d.id))) ui.selected.clear(); else off.forEach(d => ui.selected.add(d.id)); render(); },
-  async bulk() {
-    const c = cur(); const sel = c.devices.filter(d => ui.selected.has(d.id) && !devStarted(c, d));
-    if (!sel.length) { toast('Nur Geräte auswählen, die noch nicht angefangen sind'); return; }
-    // Pflichtfotos entfallen beim Sammel-Abschluss (Entscheidung Sven 18.12.2026), der Grund steht am Schritt
-    const skip = c.devices.filter(d => ui.selected.has(d.id)).length - sel.length, teile = sel.some(d => stepsFor(c, d).some(s => s.type === 'parts'));
-    const r = await modal(`<h2>Alles OK für ${nOf(sel.length, 'Gerät', 'Geräte')}?</h2><div>Alle Schritte werden mit „OK“ abgeschlossen, <b>ohne Fotos</b>, und im Bericht als Sammel-Abschluss markiert. Nur machen, wenn du jedes Gerät tatsächlich geprüft hast.</div>
-      ${teile ? '<div class="small muted">Ersatzteile: Es wird „Keine Teile“ eingetragen. Wurden Teile verbaut, das Gerät danach einzeln öffnen.</div>' : ''}${skip ? `<div class="small muted">${nOf(skip, 'Gerät ist', 'Geräte sind')} schon angefangen und ${skip === 1 ? 'bleibt' : 'bleiben'} außen vor.</div>` : ''}
-      <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn ok" data-m="ok">Alles OK</button></div>`);
-    if (!r) return; const now = Date.now();
-    sel.forEach(d => { d.bulk = now; stepsFor(c, d).forEach(s => d.ans[s.id] = s.type === 'parts' ? { st: 'none', doneAt: now } : { st: 'ok', doneAt: now, ...(s.photo ? { noPhoto: { on: true, reason: 'Sammel-Abschluss' } } : {}) }); });
-    ui.selecting = false; ui.selected.clear(); save(); render(); toast(`${sel.length} Gerät(e) abgeschlossen`);
+// Ergebnis direkt setzen: Bestanden = ein Tipp und fertig, sonst weiter zu Grund, Notiz und Foto
+  direkt(ds) {
+    const c = cur(), d = c.devices.find(x => x.id === ds.id), neu = !d.direkt; if (c.closed?.at) return;
+    d.direkt = { ...(ds.st === 'ok' ? {} : d.direkt), st: ds.st, at: fertigAt(d) };
+    if (ds.st === 'ok') { if (neu && ui.search) { ui.search = ''; toast(`${d.sn} bestanden`); } }
+    else if (neu) { save(); ACT.openDev(ds); return; }
+    save(); render();
   },
-  // Sammel-Abschluss für ein Gerät zurücknehmen, dann einzeln abarbeiten
-  async bulkWeg() {
-    const c = cur(), d = curDev(); if (!d?.bulk) return;
-    const r = await modal(`<h2>Sammel-Abschluss aufheben?</h2><div>Alle Schritte von <b>${esc(d.sn)}</b> werden wieder offen, dann arbeitest du das Gerät einzeln ab.</div>
-      <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok">Aufheben</button></div>`);
-    if (!r) return; delete d.bulk; delete d.pass; d.ans = {}; save(); render();
+  direktGrund(ds) { const e = curDev().direkt; e.reason = e.reason === ds.v ? '' : ds.v; save(); render(); },
+  async direktWeg(ds) {
+    const c = cur(), d = c.devices.find(x => x.id === ds.id); if (!d.direkt) return;
+    const r = await modal(`<h2>Ergebnis zurücknehmen?</h2><div><b>${esc(d.sn)}</b> ist danach wieder offen.${d.direkt.reason || d.direkt.note ? ' Grund und Notiz werden gelöscht, Fotos bleiben.' : ''}</div>
+      <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok">Zurücknehmen</button></div>`);
+    if (!r) return;
+    d.war = d.direkt.at; delete d.direkt; save(); if (ui.view === 'device') go('case'); else { render(); toast(`${d.sn} ist wieder offen`); }
+  },
+  // Doch ausführlich dokumentieren: die Checkliste ersetzt das schnelle Ergebnis
+  async direktListe(ds) {
+    const c = cur(), d = c.devices.find(x => x.id === ds.id), e = d.direkt; if (!e) return;
+    if ((e.st === 'ok' || e.reason || e.note) && !await modal(`<h2>Checkliste ausfüllen?</h2><div>Das Ergebnis „${PILLE[e.st][2]}“ von <b>${esc(d.sn)}</b> entfällt, es kommt dann aus der Checkliste.${e.reason || e.note ? ' Grund und Notiz werden gelöscht, Fotos bleiben.' : ''}</div>
+      <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok">Zur Checkliste</button></div>`)) return;
+    d.war = e.at; delete d.direkt; ui.dtab = 'check'; save(); render();
+  },
+  // Mehrere auf einmal: nur Geräte, die man direkt antippen darf. X-RAY, Centerwave, Preheater brauchen die Checkliste.
+  async bulk() {
+    const c = cur(), alle = c.devices.filter(d => ui.selected.has(d.id)), sel = alle.filter(d => direktArt(c, d) && !devStarted(c, d)), rest = alle.length - sel.length;
+    if (!sel.length) { toast('Geht nur bei offenen Geräten ohne Pflicht-Checkliste'); return; }
+    const r = await modal(`<h2>${nOf(sel.length, 'Gerät', 'Geräte')} auf „Bestanden“ setzen?</h2>${rest ? `<div class="small muted">${nOf(rest, 'Gerät bleibt', 'Geräte bleiben')} außen vor: schon angefangen oder mit Pflicht-Checkliste.</div>` : ''}
+      <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn ok" data-m="ok">Bestanden</button></div>`);
+    if (!r) return; sel.forEach(d => { d.direkt = { st: 'ok', at: fertigAt(d) }; });
+    ui.selecting = false; ui.selected.clear(); save(); render(); toast(`${nOf(sel.length, 'Gerät', 'Geräte')} bestanden`);
   },
   openDev(ds) {
     const c = cur();
@@ -1216,6 +1274,7 @@ function setBind(path, value, el) {
   let obj = root === 'ce' ? (curDev().ce = curDev().ce || {}) : ctxObj(root);
   rest.slice(0, -1).forEach(k => obj = obj[k] = obj[k] || {});
   obj[rest[rest.length - 1]] = value; save();
+  if (['dev', 'ce'].includes(root) && ui.view === 'device' && curDev()?.direkt) { const b = document.querySelector('.bar'); if (b) b.innerHTML = direktFoot(cur(), curDev()); }
   if (root === 'ans') {
     const s = curStep(); if (!s) return; const miss = stepMissing(s, stepAns());
     const box = document.querySelector('.bar .missing'), btn = document.querySelector('[data-act=doneStep]');
@@ -1383,10 +1442,12 @@ function devPhotos(c, d) {
   return [...issue, ...routine, ...(d.photos || [])];
 }
 function devFinding(c, d) {
+  if (d.direkt) {
+    const { reason, note } = d.direkt, rec = reason && stepsFor(c, d).find(s => s.rec?.[reason])?.rec[reason];
+    return [[reason, (note || '').trim()].filter(Boolean).join(' – '), rec && 'Empfehlung: ' + rec.replace(/\.$/, '')].filter(Boolean).join('. ');
+  }
   const parts = stepsFor(c, d).filter(s => d.ans[s.id]?.st === 'nok').map(s => { const a = d.ans[s.id]; const rec = a.reason && s.rec?.[a.reason]; return `${s.q.split(' (')[0]}: ${[a.reason, a.note].filter(Boolean).join(' – ') || 'nicht OK'}${rec ? '. Empfehlung: ' + rec.replace(/\.$/, '') : ''}`; });
-  // Sammel-Abschluss: ein Vermerk statt „Kein Foto bei …“ für jeden Schritt
-  stepsFor(c, d).filter(s => d.ans[s.id]?.noPhoto?.on && !(d.bulk && d.ans[s.id].noPhoto.reason === 'Sammel-Abschluss')).forEach(s => parts.push(`Kein Foto bei „${s.q}“ (${d.ans[s.id].noPhoto.reason})`));
-  if (d.bulk) parts.push('Sammel-Abschluss „Alles OK“ ohne Fotos');
+  stepsFor(c, d).filter(s => d.ans[s.id]?.noPhoto?.on && d.ans[s.id].noPhoto.reason !== 'Sammel-Abschluss').forEach(s => parts.push(`Kein Foto bei „${s.q}“ (${d.ans[s.id].noPhoto.reason})`));
   return parts.join('. ');
 }
 // Kurz halten lohnt erst bei vielen Geräten: bei kleinen Einsätzen bekommt jedes Gerät seine Karte
@@ -1499,10 +1560,10 @@ async function renderPdf(c, pageRef) {
     y -= h + 4;
   }
   // Nächste Prüfung zusammengefasst
-  const due = new Map(); devs.forEach(d => { const n = nextDue(c, d); const f = famObj(c, d.fam)?.name || d.typ || 'Geräte'; if (!due.has(n)) due.set(n, new Set()); due.get(n).add(f); });
+  const due = new Map(), heil = devs.filter(d => devStatus(c, d) !== 'fail'); heil.forEach(d => { const n = nextDue(c, d); const f = famObj(c, d.fam)?.name || d.typ || 'Geräte'; if (!due.has(n)) due.set(n, new Set()); due.get(n).add(f); });
   const dueSorted = [...due.entries()].sort((a, b) => { const v = s => { const [m, j] = s.split('/'); return +j * 12 + +m; }; return v(a[0]) - v(b[0]); });
   y -= 8; ensure(40, SUB1); T('NÄCHSTE PRÜFUNG', M, y - 8, { b: true, s: 7, c: C.g }); y -= 14;
-  const dueTxt = dueSorted.length === 1 ? `Alle Geräte: ${dueSorted[0][0]}` : dueSorted.map(([n, fs]) => `${n}: ${[...fs].join(', ')}`).join('   ·   ');
+  const dueTxt = !heil.length ? 'Nach Reparatur' : dueSorted.length === 1 ? `Alle ${heil.length < devs.length ? 'bestandenen ' : ''}Geräte: ${dueSorted[0][0]}` : dueSorted.map(([n, fs]) => `${n}: ${[...fs].join(', ')}`).join('   ·   ');
   wrap(dueTxt, FB, 10, CW).forEach(l => { ensure(14, SUB1); T(l, M, y - 10, { b: true, s: 10 }); y -= 14; }); y -= 10;
   // Handlungsbedarf
   const todo = ordered.filter(d => devStatus(c, d) !== 'ok');
@@ -1520,14 +1581,14 @@ async function renderPdf(c, pageRef) {
   /* ---------- Gerätedetails: nur Auffälliges und Geräte mit erweitertem Umfang */
   const bigDevs = ordered.filter(d => needsBigCard(c, d));
   const SUBD = 'Gerätedetails'; let lastGroup = null;
-  const metaRow = (d, x, w) => { const items = [['LINIE', d.linie || '–'], [d.child && d.child === c.parent ? 'PARENT-CASE' : 'CHILD-CASE', d.child || '–'], ['ABGESCHLOSSEN', fmtT(lastDone(d)) + ' Uhr'], ['NÄCHSTE PRÜFUNG', nextDue(c, d)]]; const cw = w / 4;
+  const metaRow = (d, x, w) => { const items = [['LINIE', d.linie || '–'], [d.child && d.child === c.parent ? 'PARENT-CASE' : 'CHILD-CASE', d.child || '–'], ['ABGESCHLOSSEN', fmtT(lastDone(d)) + ' Uhr'], ['NÄCHSTE PRÜFUNG', dueText(c, d)]]; const cw = w / 4;
     items.forEach(([l, v], i) => { T(l, x + i * cw, y, { b: true, s: 6.3, c: C.g }); T(v, x + i * cw, y - 11, { s: 8.5, b: i === 3, max: cw - 4 }); }); };
   const cardHead = (d, st, h) => { R(M, y - h, CW, h, C.k); const nb = num.get(d.id); R(M + 8, y - h + (h - 14) / 2, 22, 14, C.y); T(nb, M + 19, y - h + (h - 14) / 2 + 4, { center: true, b: true, s: 8.5 });
     let x = M + 38; x += T(d.typ || 'Gerät', x, y - h / 2 - 4, { b: true, s: h > 22 ? 11 : 10, c: C.w }); T(snTxt(d), x + 8, y - h / 2 - 3.5, { s: 8.5, c: C.mid }); badge(st, A4[0] - M - 8, y - h / 2 - 7); };
-  if (bigDevs.length) { newPage(SUBD); sectionTitle('Gerätedetails'); T(kleinerEinsatz(c) ? 'Alle Geräte mit Prüfpunkten und Fotos.' : 'Geräte mit Hinweis oder Befund sowie Geräte mit erweitertem Prüfumfang. Alle übrigen Geräte: siehe Geräteliste.', M, y - 2, { s: 8, c: C.g }); y -= 16; }
+  if (bigDevs.length) { newPage(SUBD); sectionTitle('Gerätedetails'); T(kleinerEinsatz(c) ? 'Alle Geräte mit Ergebnis und Fotos.' : 'Geräte mit Hinweis oder Befund sowie Geräte mit erweitertem Prüfumfang. Alle übrigen Geräte: siehe Geräteliste.', M, y - 2, { s: 8, c: C.g }); y -= 16; }
   for (const d of bigDevs) {
     const gName = groups.find(g => g.devs.includes(d)).name;
-    const st = devStatus(c, d); const photos = devPhotos(c, d); const steps = stepsFor(c, d);
+    const st = devStatus(c, d); const photos = devPhotos(c, d); const steps = d.direkt ? [] : stepsFor(c, d);
     const lw = photos.length ? 190 : 0, rx = M + 10 + (lw ? lw + 14 : 0), rw = A4[0] - M - 10 - rx;
     const checkRows = Math.ceil(steps.length / 2);
     const finding = st === 'ok' ? 'Keine Auffälligkeiten. Gerät in funktionsfähigem Zustand übergeben.' : devFinding(c, d);
@@ -1568,7 +1629,7 @@ async function renderPdf(c, pageRef) {
     g.devs.forEach((d, i) => {
       if (ensure(15, SUBL)) head();
       const st = devStatus(c, d); if (st !== 'ok') R(M, y - 15, CW, 15, st === 'fail' ? hex('#FBE7EA') : hex('#FFF4D6')); else if (i % 2) R(M, y - 15, CW, 15, C.s);
-      const vals = [num.get(d.id), d.typ, d.sn, d.child || '–', null, nextDue(c, d), pRef(d)]; let x = M + 5;
+      const vals = [num.get(d.id), d.typ, d.sn, d.child || '–', null, dueText(c, d), pRef(d)]; let x = M + 5;
       cols.forEach(([, w], j) => { const yy = y - 10.5;
         if (j === 4) { icon(st, x, yy - 1, 7.5); T(STL[st], x + 11, yy, { s: 8, b: st === 'fail', c: st === 'fail' ? C.red : C.k }); }
         else if (j === cols.length - 1) T(vals[j], M + CW - 5, yy, { right: true, s: 8, c: C.g });
@@ -1640,7 +1701,10 @@ async function updateSuchen() {
 
 /* ------------------------------------------------------------ Start */
 (async function init() {
-  try { await DB.open(); cases = await DB.all('cases'); await loadPhotos(); if (!bk.at && !bk.dirtySince && cases.length) { bk.dirtySince = Math.min(...cases.map(c => c.createdAt || Date.now())); saveBk(); } if (navigator.storage?.persist) navigator.storage.persist(); }
+  try { await DB.open(); cases = await DB.all('cases'); await loadPhotos();
+    // Sammel-Abschluss aus v0.9 gibt es nicht mehr: in offenen Einsätzen wird daraus ein direktes „Bestanden“
+    cases.forEach(c => c.closed?.at || (c.devices || []).forEach(d => { if (d.bulk && !d.direkt && direktArt(c, d)) { d.direkt = { st: 'ok', at: d.bulk }; d.ans = {}; } delete d.bulk; }));
+    if (!bk.at && !bk.dirtySince && cases.length) { bk.dirtySince = Math.min(...cases.map(c => c.createdAt || Date.now())); saveBk(); } if (navigator.storage?.persist) navigator.storage.persist(); }
   catch (e) { $('#app').innerHTML = `<div class="boot">Speicher nicht verfügbar: ${esc(e.message)}<br>Bitte nicht im privaten Modus öffnen.</div>`; return; }
   render();
   const net = () => { const n = document.querySelector('.top .net'); if (n) { n.classList.toggle('on', navigator.onLine); n.querySelector('span').textContent = navigator.onLine ? 'Online' : 'Offline'; } };

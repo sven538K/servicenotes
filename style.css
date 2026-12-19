@@ -267,3 +267,29 @@ textarea.inp{height:auto;min-height:84px;padding:11px 14px;resize:none}
 /* Zeit-Knöpfe: eine Fläche, jede Zeile wird ganz ausgefüllt */
 .voll-chips .chip{flex:1 1 auto;text-align:center}
 .chips.ins{margin-top:-4px}.chips.ins .chip{min-width:64px;text-align:center;font-weight:600}
+
+/* Ergebnis direkt in der Geräteliste */
+.q{display:flex;gap:4px;flex:none;margin-right:-5px}
+.qb,.gr{height:44px;border:1px solid #C9C9C9;background:#fff;color:var(--text,#111);font:inherit;cursor:pointer;flex:none}
+/* Pfeil: Tipp aufs Gerät öffnet die Checkliste */
+.dev:has(.q) .sn::after{content:'›';color:#8A8A8A;font-weight:400;margin-left:6px}
+/* Kreis 34 px, Tippfläche bleibt 44 px */
+.qb{width:44px;border:0;background:none;position:relative;display:grid;place-items:center;padding:0}
+.qb::before{content:'';position:absolute;inset:5px;border:1px solid #C9C9C9;border-radius:50%}
+.qb svg{width:20px;height:20px;position:relative}
+.qb.ok{color:var(--okfg)} .qb.ok::before{border-color:var(--ok)}
+.qb.hin{color:var(--warnfg)} .qb.nok{color:var(--badfg)}
+.qb:active::before{background:#EEE}
+.gr{display:inline-flex;align-items:center;justify-content:center;gap:6px;border-radius:22px;padding:0 14px;font-size:15px;font-weight:600;white-space:nowrap}
+.gr svg{width:16px;height:16px;flex:none}
+.gr.ok{background:var(--okbg);border-color:transparent;color:var(--okfg)}
+.gr.hin{background:var(--warnbg);border-color:transparent;color:var(--warnfg)}
+.gr.nok{background:var(--badbg);border-color:transparent;color:var(--badfg)}
+.erg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px} .erg .gr{padding:0 8px}
+.chips.eng .chip{padding:6px 12px}
+.sort{gap:6px} .sort .chip{padding:4px 11px} .sort .tabs button{padding-inline:10px} .sort .btn.ghost{padding-inline:4px}
+@media (orientation:landscape) and (min-width:900px){ .voll .filter .search{flex:1 1 150px;min-width:150px} .voll .filter .row>.grow:not(.search){display:none} .voll .filter .btn.ghost{margin-left:auto}
+  .dir .card{padding-block:10px} .dir .stack{gap:10px} .dir .chips{gap:6px} .dir .chips .chip{min-height:36px;padding:3px 11px;font-size:15px} .dir .need>.small{display:none} .dir .ph,.dir .slot{height:84px;min-height:0;aspect-ratio:auto} .dir .ph img{height:100%;object-fit:cover} .dir textarea.inp{height:64px;min-height:0}
+  .voll .filter .chip{padding:4px 10px} .voll .filter .btn.sec{padding-inline:12px} }
+.dir .foto{position:relative} .dir .foto>.btn.ghost{position:absolute;right:12px;top:2px}
+@media (orientation:landscape) and (min-width:900px){ .two.dir,.dir .spalte{gap:8px} }
