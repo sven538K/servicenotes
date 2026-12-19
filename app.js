@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.10.4';
+const APP_VERSION = '0.13.0';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -128,17 +128,20 @@ const FUNK_REASONS = [['Anlage war nicht hochgefahren', 'Anlage war aus'], ['Lin
 const funkArt = u => u.funkReason || (u.funkText ? 'Sonstiges' : '');   // früher gab es nur Freitext
 const funkTxt = u => funkArt(u) === 'Sonstiges' ? (u.funkText || '').trim() : funkArt(u);
 const PROD_REASONS = [['Keine Produktion während des Einsatzes', 'Keine Produktion'], ['Produktionsmaterial fehlte', 'Material fehlte'], ['Anlage war nicht hochgefahren', 'Anlage war aus'], ['Kunde wollte nicht warten', 'Kunde wollte nicht warten'], ['Sonstiges', 'Anderes']];
-// Ersatz für den Produktionstest. Prüfstifte und Kalibrierung gibt es nur bei Einsätzen mit Kalibrierung
+// Womit ohne Produktion getestet wurde. Prüfstifte und Kalibrierung gibt es nur bei Einsätzen mit Kalibrierung
 const KEIN_ERSATZ = 'Kein Ersatztest möglich';
 const mitKal = c => c.art === 'wk' || c.art === 'k';
 // [Text im Bericht, Beschriftung]
-const ersatzListe = c => [...(mitKal(c) ? [['Prüfung mit Prüfstiften', 'Prüfstifte'], ['Funktionsprüfung durch die Kalibrierung', 'Kalibrierung']] : []), ['Probelauf im Leerlauf', 'Leerlauf'], [KEIN_ERSATZ, 'Gar nicht'], ['Anderes', 'Anderes']];
+const ersatzListe = c => [...(mitKal(c) ? [['Prüfung mit Prüfstiften', 'Prüfstifte'], ['Funktionsprüfung durch die Kalibrierung', 'Kalibrierung']] : []), ['Probelauf im Leerlauf', 'Leerlauf'], ['Anderes', 'Anderes']];
 const ersatzArt = u => u.ersatzArt || (u.ersatz ? 'Anderes' : '');
 const ersatzTxt = u => ersatzArt(u) === 'Anderes' ? (u.ersatz || '').trim() : ersatzArt(u);
-// Nachweis, dass das Gerät läuft: Foto oder u.noPhoto = { on, art, reason }
-const NACHWEIS = { foto: 'Foto', zert: 'Kalibrier-Zertifikat', bild: 'Auf Foto nicht erkennbar', anders: 'Anderes' };
-const NACHWEIS_TXT = { zert: 'siehe Kalibrier-Zertifikat', bild: 'Die Funktion ist auf einem Foto nicht erkennbar' };
-const nachweisArt = u => u.noPhoto?.on ? u.noPhoto.art || 'anders' : 'foto';
+const TEST_SATZ = { 'Prüfung mit Prüfstiften': 'Die Geräte wurden mit Prüfstiften getestet.', 'Funktionsprüfung durch die Kalibrierung': 'Die Funktion der Geräte wurde durch die Kalibrierung geprüft.', 'Probelauf im Leerlauf': 'Die Geräte wurden im Leerlauf getestet.' };
+// Eine Frage statt drei (seit 0.11.0): u.test = 'prod' | 'ohne' | 'gar'.
+// Frühere Übergaben haben u.funk / u.prod / u.noPhoto und behalten ihren Text, bis man etwas Neues antippt.
+const TESTS = { prod: 'In Produktion', ohne: 'Ohne Produktion', gar: 'Gar nicht' };
+const testArt = u => u.test || (u.prod === 'ja' ? 'prod' : u.funk === 'nein' ? 'gar' : u.funk === 'ja' && u.prod === 'nein' ? 'ohne' : '');
+const prodTxt = u => u.prodReason === 'Sonstiges' ? (u.prodText || '').trim() : u.prodReason || '';
+const ohnePunkt = t => t.replace(/[.\s]+$/, '');
 
 /* ------------------------------------------------------------ Zustand */
 let cases = [];
@@ -370,6 +373,46 @@ function tagCalc(c, day) {
   p.forEach((x, i) => { x.bis = p[i + 1]?.t || (x.kat && c.reise.tage[day]?.ueber ? '24:00' : null); x.min = x.bis ? minOf(x.bis) - minOf(x.t) : 0; if (x.kat && x.bis) sum[x.kat] += x.min; });
   return { p, sum, offen: last?.kat && !last.bis ? last.kat : '' };
 }
+/* Zeitbalken (Wunsch eines Kollegen): grau = nicht gebucht. Abschnitte eines Tages in Minuten; heute läuft der letzte bis jetzt,
+   an früheren Tagen ohne Ende bleibt er offen (ende: true) */
+function tagSegs(c, day) {
+  const r = tagCalc(c, day), l = r.p.at(-1), d = new Date(), jetzt = d.getHours() * 60 + d.getMinutes();
+  const out = r.p.filter(x => x.bis && x.min > 0).map(x => ({ von: minOf(x.t), bis: minOf(x.bis), k: x.kat || (x.e && evWirkung(x.e) === 'pause' ? 'pause' : 'luecke') }));
+  if (r.offen && day === today() && jetzt > minOf(l.t)) out.push({ von: minOf(l.t), bis: jetzt, k: r.offen, lauf: true });
+  else if (r.offen && day < today()) out.push({ von: minOf(l.t), bis: null, k: 'ende' });
+  return out;
+}
+// Aktive Arbeitszeit eines Tages (Minuten): Arbeit + selbst fahren, über alle Einsätze, heute bis jetzt. Reisezeit (Flug, Taxi) zählt nicht.
+// Mehr als 10 Stunden werden überall rot hervorgehoben
+const AKTIV_MAX = 600;
+const aktiv = day => cases.filter(c => c.v === 2 && hasReise(c)).reduce((x, c) => x + tagSegs(c, day).reduce((y, s) => y + (s.bis && (s.k === 'fahrt' || s.k === 'arbeit') ? s.bis - s.von : 0), 0), 0);
+const zuLang = day => aktiv(day) > AKTIV_MAX;
+const hm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+const balken = (segs, a, b, zahlen) => `<div class="zb ${zahlen ? 'gross' : ''}">${segs.map(s => { const bis = s.bis ?? b, w = (bis - s.von) / (b - a) * 100;
+  return w > 0 ? `<i class="${s.k} ${s.lauf ? 'lauf' : ''}" style="left:${(s.von - a) / (b - a) * 100}%;width:${w}%">${s.k === 'ende' ? (w > 14 ? 'kein Ende' : '') : zahlen && w >= 11 ? std(bis - s.von) : ''}</i>` : ''; }).join('')}</div>`;
+// Balken in der Tageskarte: vom ersten bis zum letzten Eintrag, Uhrzeiten darunter (Lücken zuerst, was zu eng wäre entfällt)
+function tagBalken(c, day) {
+  const segs = tagSegs(c, day).filter(s => s.bis); if (!segs.length) return '';
+  const a = segs[0].von, b = segs.at(-1).bis, pos = m => (m - a) / (b - a) * 100, lueck = segs.filter(s => s.k === 'luecke'), marken = [a, b];
+  [...lueck.flatMap(s => [s.von, s.bis]), ...segs.map(s => s.bis)].forEach(m => { if (marken.every(x => Math.abs(pos(x) - pos(m)) >= 12)) marken.push(m); });
+  return `<div class="zb-tag">${balken(segs, a, b, true)}<div class="zax">${marken.map(m => `<em class="${m === a ? 'li' : m === b ? 're' : ''}" style="left:${pos(m)}%">${hm(m)}</em>`).join('')}</div></div>
+    ${lueck.length ? `<div class="zluecke">${lueck.map(s => `${hm(s.von)} bis ${hm(s.bis)} nicht gebucht (${std(s.bis - s.von)})`).join('<br>')}</div>` : ''}`;
+}
+// Überblick über die Reise: eine Zeile pro Tag, alle auf derselben Uhrzeit-Achse. Antippen springt zum Tag
+function zeitUeberblick(c) {
+  const tage = reiseTage(c); if (tage.length < 2) return '';
+  let alle = []; for (let d = tage[0]; d <= tage.at(-1) && alle.length < 32; d = addDays(d, 1)) alle.push(d);
+  if (alle.length > 31) alle = tage;   // weit auseinander: nur gebuchte Tage
+  const S = alle.map(d => [d, tagSegs(c, d)]), z = S.flatMap(([, s]) => s.flatMap(x => [x.von, x.bis ?? x.von + 60]));
+  if (!z.length) return '';
+  const a = Math.floor(Math.min(...z) / 120) * 120, b = Math.ceil(Math.max(...z) / 120) * 120, schritt = b - a > 960 ? 240 : 120, achse = [];
+  for (let m = a; m <= b; m += schritt) achse.push(m);
+  const da = new Set(S.flatMap(([, s]) => s.map(x => x.k))), LEG = { fahrt: 'Fahrzeugführer', reise: 'Reisezeit', arbeit: 'Arbeitszeit extern', pause: 'Pause', luecke: 'Nicht gebucht' };
+  return `<div class="card stack zu"><h2>Überblick</h2><div class="zleg">${Object.entries(LEG).filter(([k]) => da.has(k)).map(([k, n]) => `<span><i class="${k}"></i>${n}</span>`).join('')}</div>
+    <div><div class="zr"><b></b><div class="zax">${achse.map(m => `<em style="left:${(m - a) / (b - a) * 100}%">${m / 60}</em>`).join('')}</div><span></span></div>
+    ${S.map(([d, s]) => { const frei = [0, 6].includes(dayOf(d).getDay()), sum = Object.values(tagCalc(c, d).sum).reduce((x, y) => x + y, 0);
+      return `<button class="zr" data-act="zuTag" data-tag="${d}"><b>${wtag(d)} ${dm(d)}</b>${tage.includes(d) ? balken(s, a, b) : `<div class="zb nix ${frei ? 'frei' : ''}">nichts gebucht</div>`}<span class="${zuLang(d) ? 'ueb' : ''}">${sum ? std(sum) : '–'}</span></button>`; }).join('')}</div>${alle.some(zuLang) ? '<div class="zleg"><span><i class="rot"></i>Über 10 Stunden aktiv</span></div>' : ''}</div>`;
+}
 // Was kommt als Nächstes? Standardfelder nach üblichem Ablauf, eigene Felder, sobald sie an der Zeitart etwas ändern
 function evNext(c, day) {
   const p = tagPunkte(c, day), l = p[p.length - 1], F = felder();
@@ -415,24 +458,24 @@ function stage(c) {
 // Übergabe ist freiwillig: im Bericht nur, wenn sie ausgefüllt und nicht abgewählt ist (c.ueAn === false)
 const uebAn = c => !!c.ue?.doneAt && c.ueAn !== false && (!!c.closed?.at || !ueMissing(c.ue).length);
 function ueMissing(u) {
+  if (!u.test) return u.doneAt && u.funk ? [] : ['Wählen, wie getestet wurde'];
   const m = [];
-  if (!u.funk) m.push('Funktionstest: Ja oder Nein');
-  if (u.funk === 'nein' && !funkTxt(u)) m.push(funkArt(u) ? 'Beschreiben, warum kein Funktionstest' : 'Grund wählen, warum kein Funktionstest');
-  if (!u.prod) m.push('Produktionsbedingungen: Ja oder Nein');
-  if (u.prod === 'nein') {
-    if (!u.prodReason) m.push('Grund wählen, warum kein Produktionstest');
-    else if (u.prodReason === 'Sonstiges' && !(u.prodText || '').trim()) m.push('Beschreiben, warum kein Produktionstest');
-    if (u.funk !== 'nein' && !ersatzTxt(u)) m.push(ersatzArt(u) ? 'Beschreiben, wie ersatzweise geprüft wurde' : 'Wählen, wie ersatzweise geprüft wurde');
+  if (u.test === 'ohne') {
+    if (!ersatzTxt(u)) m.push(ersatzArt(u) ? 'Beschreiben, womit getestet wurde' : 'Wählen, womit getestet wurde');
+    if (!prodTxt(u)) m.push(u.prodReason ? 'Beschreiben, warum nicht in Produktion' : 'Grund wählen, warum nicht in Produktion');
   }
-  if (!(u.photos || []).length) {
-    if (u.noPhoto?.on) { if (!(u.noPhoto.reason || '').trim()) m.push('Anderen Nachweis beschreiben'); }
-    else m.push('Funktionsnachweis: Foto machen oder anderes wählen');
-  }
+  if (u.test === 'gar' && !funkTxt(u)) m.push(funkArt(u) ? 'Beschreiben, warum kein Test' : 'Grund wählen, warum kein Test');
   return m;
 }
 function ueSentence(c) {
   const u = c.ue || {}; if (c.closed?.at && u.sentence) return u.sentence;
   const p = [];
+  if (u.test) {
+    if (u.test === 'prod') p.push('Die Geräte wurden unter realen Produktionsbedingungen getestet.');
+    if (u.test === 'ohne') p.push(TEST_SATZ[u.ersatzArt] || `Die Geräte wurden ohne laufende Produktion getestet: ${ohnePunkt(ersatzTxt(u)) || '…'}.`, `Ein Test unter realen Produktionsbedingungen war nicht möglich (Grund: ${ohnePunkt(prodTxt(u)) || '…'}).`);
+    if (u.test === 'gar') p.push(`Ein Funktionstest war nicht möglich (Grund: ${ohnePunkt(funkTxt(u)) || '…'}).`);
+    return [...p, 'Die Geräte wurden im dokumentierten Zustand übergeben.'].join(' ');
+  }
   if (u.funk === 'ja') p.push('Ein Funktionstest wurde durchgeführt.');
   if (u.funk === 'nein') p.push(`Ein Funktionstest war nicht möglich (Grund: ${funkTxt(u) || '…'}).`);
   if (u.prod === 'ja') p.push('Die Geräte wurden unter realen Produktionsbedingungen getestet.');
@@ -542,11 +585,37 @@ const fertigListe = (view, archiv) => {
 V.erledigt = () => fertigListe('erledigt', false);
 V.archiv = () => fertigListe('archiv', true);
 
+/* Monatskalender über alle Einsätze: pro Tag Stunden, Balken und Kunde, links die Wochensumme. ui.zMonat = 'JJJJ-MM' */
+function zeitMonat() {
+  const mon = ui.zMonat || today().slice(0, 7), eins = mon + '-01', T = new Map(), fehlt = new Map();
+  cases.filter(c => c.v === 2 && hasReise(c)).forEach(c => { const t = reiseTage(c);
+    t.forEach(d => { if (d.startsWith(mon) || d >= monday(eins)) T.set(d, [...(T.get(d) || []), c]); });
+    // Werktage mitten in einer Reise ohne Einträge; liegen die Einträge weiter als 4 Tage auseinander, war er zwischendurch zu Hause
+    t.slice(1).forEach((d, i) => { if (t[i] >= addDays(d, -5)) for (let x = addDays(t[i], 1); x < d; x = addDays(x, 1)) if (![0, 6].includes(dayOf(x).getDay())) fehlt.set(x, c); }); });
+  const sum = { fahrt: 0, reise: 0, arbeit: 0 }; let wochen = '', rot = false;
+  for (let w = monday(eins); w.slice(0, 7) <= mon; w = addDays(w, 7)) {
+    let woche = 0, zellen = '';
+    for (let i = 0; i < 7; i++) {
+      const d = addDays(w, i), cs = T.get(d) || [], im = d.startsWith(mon), min = cs.reduce((x, c) => x + Object.entries(tagCalc(c, d).sum).reduce((y, [k, v]) => { if (im) sum[k] += v; return y + v; }, 0), 0); woche += min;
+      const nr = `<b class="${d === today() ? 'heute' : ''}">${+d.slice(8)}</b>`, cls = im ? '' : 'fremd';
+      if (!cs.length) { zellen += fehlt.has(d) && !T.has(d) ? `<button class="mt fehlt ${cls}" data-act="zeitTag" data-tag="${d}" data-id="${fehlt.get(d).id}"><span class="mk">${nr}</span><small>fehlt</small></button>` : `<div class="mt ${cls}"><span class="mk">${nr}</span></div>`; continue; }
+      const segs = cs.flatMap(c => tagSegs(c, d)).sort((a, b) => a.von - b.von), offen = segs.some(s => s.k === 'ende');
+      const lang = zuLang(d); if (lang && im) rot = true;
+      zellen += `<button class="mt da ${offen ? 'fehlt' : ''} ${lang ? 'lang' : ''} ${cls}" data-act="zeitTag" data-tag="${d}" data-id="${cs.map(c => c.id).join(' ')}"><span class="mk">${nr}<span>${min ? std(min) : ''}</span></span>
+        ${segs.length ? balken(segs, segs[0].von, Math.max(...segs.map(s => s.bis ?? s.von + 120)), false) : '<div class="zb"></div>'}<small>${offen ? 'kein Ende' : esc(cs.map(c => c.kunde || c.parent || 'Einsatz').join(', '))}</small></button>`;
+    }
+    wochen += `<div class="mw"><b>KW ${kwOf(w).kw}</b><span>${woche ? std(woche) : ''}</span></div>${zellen}`;
+  }
+  const ges = sum.fahrt + sum.reise + sum.arbeit, LEG = { fahrt: 'Fahrzeugführer', reise: 'Reisezeit', arbeit: 'Arbeitszeit extern' };
+  return `<div class="card stack monat"><div class="row"><button class="btn sec" data-act="zMonat" data-n="-1" aria-label="Voriger Monat">‹</button><h2 class="grow mitte-t">${dayOf(eins).toLocaleDateString('de-DE', { month: 'long', year: 'numeric' })}</h2><button class="btn sec" data-act="zMonat" data-n="1" aria-label="Nächster Monat">›</button></div>
+    <div class="zleg">${Object.entries(LEG).map(([k, n]) => `<span><i class="${k}"></i>${n} <b>${std(sum[k])}</b></span>`).join('')}<span>Gesamt <b>${std(ges)}</b></span>${rot ? '<span><i class="rot"></i>Über 10 Stunden aktiv</span>' : ''}</div>
+    <div class="mg">${['', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map(t => `<i>${t}</i>`).join('')}${wochen}</div></div>`;
+}
 V.zeiten = () => {
   const rang = { run: 0, plan: 1, done: 2 };
   const list = cases.filter(c => c.v === 2 && (phase(c) !== 'done' || hasReise(c))).sort((a, b) => rang[phase(a)] - rang[phase(b)] || (phase(a) === 'plan' ? (terminKey(a) < terminKey(b) ? -1 : 1) : stand(b) - stand(a)));
   return shell(`<div><h1>Zeiten</h1><div class="small muted">Nur für deinen Reisebericht. Steht nie im Kundenbericht.</div></div>
-    ${pg('zeiten', list.map(c => { const t = reiseTage(c); return `<div class="card case" data-act="openZeiten" data-id="${c.id}"><div class="main"><b>${esc(c.kunde || c.parent || 'Kunde noch offen')}</b><div class="small muted">${t.length ? `${dm(t[0])}${t.length > 1 ? '–' + dm(t[t.length - 1]) : ''} · ${nOf(t.length, 'Tag', 'Tage')}` : 'Noch keine Zeiten'} · ${esc(c.parent || 'ohne Parent-Case')}</div></div>${phase(c) === 'run' ? '<span class="badge b-run">In Arbeit</span>' : phase(c) === 'plan' ? `<span class="badge b-open">${c.woche ? kwName(c.woche) : 'Geplant'}</span>` : '<span class="badge b-ok">Erledigt</span>'}</div>`; }).join('') || leer('clock', 'Keine Zeiten'), 'cols')}`);
+    ${list.length ? '<div class="zseite">' + zeitMonat() : ''}${pg('zeiten', list.map(c => { const t = reiseTage(c); return `<div class="card case" data-act="openZeiten" data-id="${c.id}"><div class="main"><b>${esc(c.kunde || c.parent || 'Kunde noch offen')}</b><div class="small muted">${t.length ? `${dm(t[0])}${t.length > 1 ? '–' + dm(t[t.length - 1]) : ''} · ${nOf(t.length, 'Tag', 'Tage')}` : 'Noch keine Zeiten'} · ${esc(c.parent || 'ohne Parent-Case')}</div></div>${phase(c) === 'run' ? '<span class="badge b-run">In Arbeit</span>' : phase(c) === 'plan' ? `<span class="badge b-open">${c.woche ? kwName(c.woche) : 'Geplant'}</span>` : '<span class="badge b-ok">Erledigt</span>'}</div>`; }).join('') || leer('clock', 'Keine Zeiten'), 'cols')}${list.length ? '</div>' : ''}`);
 };
 V.reise = () => {
   const c = cur(), heute = today(), tage = reiseTage(c), zeigen = [...new Set([heute, ...tage])].sort().reverse();
@@ -555,8 +624,9 @@ V.reise = () => {
     const chip = (a, n, on) => `<button class="chip ${on ? 'on' : ''}" data-act="evAdd" data-d="${d}" data-a="${a}">${n}</button>`;
     // Abgeschlossene frühere Tage brauchen keine Vorschläge mehr, nur noch die Möglichkeit zum Nachtragen
     const vorschlag = d === heute || r.offen || !r.p.length;
-    return `<div class="card stack"><h2>${d === heute ? 'Heute · ' : ''}${wtag(d)} ${dm(d)}</h2>
+    return `<div class="card stack" data-karte="${d}"><h2>${d === heute ? 'Heute · ' : ''}${wtag(d)} ${dm(d)}</h2>
       ${Object.keys(KAT).some(k => r.sum[k]) ? `<div class="zsum">${Object.entries(KAT).filter(([k]) => r.sum[k]).map(([k, n]) => `<span>${n} <b>${std(r.sum[k])}</b></span>`).join('')}</div>` : ''}
+      ${zuLang(d) ? `<div class="zlang">Über 10 Stunden: ${std(aktiv(d))} aktive Arbeitszeit<small>Arbeitszeit extern und Fahrzeugführer</small></div>` : ''}${tagBalken(c, d)}
       ${r.p.length ? `<div class="zt">${r.p.map(x => { const dauer = x.bis ? `<span class="zt-s ${x.kat || 'null'}">${x.kat ? `${KAT[x.kat]} <b>${std(x.min)}</b>` : 'zählt nicht'}</span>` : '';
         return x.e ? `<button class="zt-e" data-act="evEdit" data-d="${d}" data-id="${esc(x.e.id)}"><b>${x.t}</b><span class="grow">${esc(x.n)}${MIT[x.e.mit] ? ` · ${MIT[x.e.mit][0]}` : ''}</span>${dauer}<span class="pfeil">›</span></button>` : `<div class="zt-e"><b>${x.t}</b><span class="grow">Weiter vom Vortag</span>${dauer}</div>`; }).join('')}${ueber && letzte.kat ? `<div class="zt-e"><b>24:00</b><span class="grow">Geht am nächsten Tag weiter</span><button class="btn ghost" data-act="ueber" data-d="${d}">aufheben</button></div>` : ''}</div>` : ''}
       ${r.offen && d !== heute ? `<div class="lockinfo warnbox">${ICON.warn}<span class="grow">Der Tag hat noch kein Ende. Die Zeit nach ${letzte.t} zählt noch nicht.</span></div>` : ''}
@@ -566,7 +636,7 @@ V.reise = () => {
   return topbar(imEinsatz ? c.kunde || c.parent || 'Einsatz' : 'Zeiten · ' + (c.kunde || c.parent || 'Einsatz'), 'home') + `<main class="wrap">
     ${imEinsatz ? caseTabs(c, 'reise') : ''}
     <div class="row"><div class="small muted grow">Nur für deinen Reisebericht, nie im Kundenbericht. Auch nach dem Abschluss änderbar.</div><button class="btn sec" data-act="tagAdd">+ Anderer Tag</button></div>
-    ${pg('reise', karte(heute) + zeigen.filter(d => d !== heute).map(karte).join(''), 'cols oben')}</main>${imEinsatz ? caseBar(c) : ''}`;
+    ${pg('reise', zeitUeberblick(c) + karte(heute) + zeigen.filter(d => d !== heute).map(karte).join(''), 'cols oben')}</main>${imEinsatz ? caseBar(c) : ''}`;
 };
 
 // Kunden ergeben sich aus den Einsätzen, es gibt keine zweite Datenhaltung. Der neueste Einsatz mit Angaben zählt.
@@ -817,21 +887,16 @@ V.device = () => {
 
 V.ue = () => {
   const c = cur(); const u = c.ue; const locked = !!(c.closed?.at && u.doneAt);
-  const yn = (f, val) => `<div class="yn"><button class="btn ${val === 'ja' ? 'ok' : 'sec'}" ${locked ? 'disabled' : ''} data-act="ue" data-f="${f}" data-v="ja">Ja</button><button class="btn ${val === 'nein' ? 'warn' : 'sec'}" ${locked ? 'disabled' : ''} data-act="ue" data-f="${f}" data-v="nein">Nein</button></div>`;
-  const miss = ueMissing(u), nw = nachweisArt(u);
+  const miss = ueMissing(u), t = testArt(u);
   const chips = (list, on, attr) => `<div class="chips">${list.map(([k, n]) => `<button class="chip ${k === on ? 'on' : ''}" ${locked ? 'disabled' : ''} ${attr} data-v="${esc(k)}">${esc(n)}</button>`).join('')}</div>`;
-  const frage = (t, f, val, mehr, cls = '') => `<div class="card stack ${cls}"><h2>${t}</h2>${yn(f, val)}${mehr}</div>`;
+  const wahl = (label, list, f, on, feld, ph = '') => `<div class="field">${label}${chips(list, on, `data-act="ue" data-f="${f}"`)}</div>
+      ${['Sonstiges', 'Anderes'].includes(on) ? `<label class="field">Beschreibung<input class="inp" data-bind="ue.${feld}" value="${esc(u[feld])}" placeholder="${ph}" ${locked ? 'disabled' : ''}></label>` : ''}`;
   return topbar('Übergabe', 'sign') + `<main class="wrap ue"><div class="two">
-    <div class="spalte">${frage('Funktionstest durchgeführt?', 'funk', u.funk, u.funk === 'nein' ? `<div class="field">Warum nicht? (Pflicht)${chips(FUNK_REASONS, funkArt(u), 'data-act="ue" data-f="funkReason"')}</div>
-      ${funkArt(u) === 'Sonstiges' ? `<label class="field">Beschreibung<input class="inp" data-bind="ue.funkText" value="${esc(u.funkText)}" ${locked ? 'disabled' : ''}></label>` : ''}` : '', u.funk === 'nein' ? 'late-o' : '')}
-    ${frage('Unter realen Produktionsbedingungen getestet?', 'prod', u.prod, u.prod === 'nein' ? `<div class="field">Warum nicht? (Pflicht)${chips(PROD_REASONS, u.prodReason, 'data-act="ue" data-f="prodReason"')}</div>
-      ${u.prodReason === 'Sonstiges' ? `<label class="field">Beschreibung<input class="inp" data-bind="ue.prodText" value="${esc(u.prodText)}" ${locked ? 'disabled' : ''}></label>` : ''}
-      ${u.funk === 'nein' ? '' : `<div class="field">Wie stattdessen geprüft? (Pflicht)${chips(ersatzListe(c), ersatzArt(u), 'data-act="ue" data-f="ersatzArt"')}</div>
-      ${ersatzArt(u) === 'Anderes' ? `<label class="field">Beschreibung<input class="inp" data-bind="ue.ersatz" value="${esc(u.ersatz)}" placeholder="z. B. Probelauf mit Musterkabel, 15 Min." ${locked ? 'disabled' : ''}></label>` : ''}`}` : '', u.prod === 'nein' ? 'late-o' : '')}</div>
-    <div class="spalte"><div class="card stack"><div><h2>Funktionsnachweis</h2><div class="small muted">Ein Foto nur, wenn man darauf etwas erkennt, zum Beispiel Display oder Messwerte.</div></div>
-      ${chips(Object.entries(NACHWEIS).filter(([k]) => k !== 'zert' || mitKal(c)), nw, 'data-act="nachweis"')}
-      ${nw === 'foto' || (u.photos || []).length ? photoGrid(u.photos, nw === 'foto' ? 1 : 0, 'ue', locked) : ''}
-      ${nw === 'anders' ? `<label class="field">Beschreibung (Pflicht)<input class="inp" data-bind="ue.noPhoto.reason" value="${esc(u.noPhoto.reason)}" placeholder="z. B. Fotoverbot, Kunde hat die Anzeige gesehen" ${locked ? 'disabled' : ''}></label>` : ''}</div>
+    <div class="spalte"><div class="card stack ${t === 'gar' ? 'late-o' : ''}"><h2>Wie wurde am Ende getestet?</h2>
+      <div class="yn drei">${Object.entries(TESTS).map(([k, n]) => `<button class="btn ${k !== t ? 'sec' : k === 'gar' ? 'warn' : 'ok'}" ${locked ? 'disabled' : ''} data-act="ue" data-f="test" data-v="${k}">${n}</button>`).join('')}</div>
+      ${t === 'ohne' ? wahl('Womit? (Pflicht)', ersatzListe(c), 'ersatzArt', ersatzArt(u), 'ersatz', 'z. B. Probelauf mit Musterkabel, 15 Min.') + wahl('Warum nicht in Produktion? (Pflicht)', PROD_REASONS, 'prodReason', u.prodReason, 'prodText') : ''}
+      ${t === 'gar' ? wahl('Warum nicht? (Pflicht)', FUNK_REASONS, 'funkReason', funkArt(u), 'funkText') : ''}</div></div>
+    <div class="spalte"><div class="card stack"><div><h2>Foto</h2><div class="small muted">Freiwillig, zum Beispiel das Display mit Messwerten.</div></div>${photoGrid(u.photos, 0, 'ue', locked)}</div>
     <div class="card stack"><div class="lbl">So steht's im Bericht</div><div class="quote" id="ue-sentence">„${esc(ueSentence(c))}“</div></div></div>
   </div></main>
   <div class="bar"><span class="hint ${miss.length ? 'bad' : 'ok'}" id="ue-hint">${locked ? ICON.check + ' Abgeschlossen ' + fmtT(u.doneAt) : miss.length ? ICON.warn + ' ' + esc(miss[0]) + (miss.length > 1 ? ` (+${miss.length - 1})` : '') : ICON.check + ' Alles vollständig'}</span>
@@ -840,7 +905,7 @@ V.ue = () => {
 
 // Schalter vor dem PDF: Übergabe im Bericht ja/nein. Noch nicht ausgefüllt → erst die Fragen
 const ueCard = c => { const an = uebAn(c); return `<div class="card stack"><div class="row"><h2 class="grow">Übergabe im Bericht</h2><button class="sw ${an ? 'on' : ''}" role="switch" aria-checked="${an}" aria-label="Übergabe im Bericht" data-act="ueSchalter"></button></div>
-    ${an ? `<div class="quote small">${esc(ueSentence(c))}</div>${c.closed?.at ? '' : '<button class="btn sec" data-act="goUe">Bearbeiten</button>'}` : '<div class="small muted">Freiwillig: Funktionstest, Produktionsbedingungen, Nachweis.</div>'}</div>`; };
+    ${an ? `<div class="quote small">${esc(ueSentence(c))}</div>${c.closed?.at ? '' : '<button class="btn sec" data-act="goUe">Bearbeiten</button>'}` : '<div class="small muted">Freiwillig: wie am Ende getestet wurde, mit Foto.</div>'}</div>`; };
 function counts(c) { const r = { ok: 0, note: 0, fail: 0 }; c.devices.forEach(d => r[devStatus(c, d)] = (r[devStatus(c, d)] || 0) + 1); return r; }
 
 V.sign = () => {
@@ -1046,11 +1111,18 @@ const ACT = {
       if (!r) return;
     }
     if ((f.kunde && !c.kunde) || (f.art === 'w') !== (c.art === 'w')) c.intervals = loadIntervals(f.kunde, f.art);
-    if (artNeu) { delete c.ue.doneAt; delete c.ue.ersatzArt; if (c.ue.noPhoto?.art === 'zert') delete c.ue.noPhoto; c.devices.forEach(d => delete d.pass); }
+    if (artNeu) { delete c.ue.doneAt; delete c.ue.ersatzArt; c.devices.forEach(d => delete d.pass); }
     if (c.parent) c.devices.forEach(d => { if (d.child === c.parent) d.child = f.parent; });
     Object.assign(c, f); delete c.adresse; delete c.ap;
     c.devices.forEach(d => { if (d.interval) saveIntervals(c, d); });
     await save(c, true); go('case'); toast('Gespeichert');
+  },
+  zMonat(ds) { const d = dayOf((ui.zMonat || today().slice(0, 7)) + '-01'); d.setMonth(d.getMonth() + +ds.n); ui.zMonat = iso(d).slice(0, 7); render(); },
+  // Tag im Monatskalender: zum Tag im Einsatz; bei zwei Einsätzen am selben Tag erst fragen
+  async zeitTag(ds) {
+    const ids = ds.id.split(' '); let id = ids[0];
+    if (ids.length > 1) { const r = await modal(`<h2>${wtag(ds.tag)} ${dm(ds.tag)}</h2><div class="stack">${ids.map(i => { const c = cases.find(c => c.id === i); return `<button class="btn sec" data-m="${i}">${esc(c.kunde || c.parent || 'Einsatz')}</button>`; }).join('')}<button class="btn ghost" data-m="cancel">Abbrechen</button></div>`); if (!r) return; id = r.action; }
+    ui.caseId = id; go('reise'); ACT.zuTag({ tag: ds.tag });
   },
   openZeiten(ds) { ui.caseId = ds.id; go('reise'); },
   async evAdd(ds) {
@@ -1084,8 +1156,13 @@ const ACT = {
     if (T[ds.d].ueber) delete T[ds.d].ueber; else { T[ds.d].ueber = true; T[n] = T[n] || { e: [] }; }
     saveReise(); render();
   },
-  async tagAdd() {
-    const r = await modal(`<h2>Anderer Tag</h2><label class="field">Datum<input class="inp" type="date" name="d" value="${addDays(today(), -1)}"></label>
+  // Zeile im Überblick: zur Tageskarte springen; Tag ohne Einträge → gleich anlegen
+  zuTag(ds) {
+    const k = document.querySelector(`[data-karte="${ds.tag}"]`), p = k?.closest('.pg'); if (!k) return ACT.tagAdd({ tag: ds.tag });
+    p.scrollTop += k.getBoundingClientRect().top - p.getBoundingClientRect().top; k.classList.remove('blink'); void k.offsetWidth; k.classList.add('blink');
+  },
+  async tagAdd(ds) {
+    const r = await modal(`<h2>Anderer Tag</h2><label class="field">Datum<input class="inp" type="date" name="d" value="${ds?.tag || addDays(today(), -1)}"></label>
       <label class="field">Erster Eintrag<select class="inp" name="a">${evOpts(felder()[0]?.id || 'frei')}</select></label><label class="field">Uhrzeit<input class="inp" type="time" name="t"></label>
       <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok" data-req="d,t">Hinzufügen</button></div>`);
     if (r) { evPush(cur(), r.d, evNeu(r.a, r.t.slice(0, 5))); saveReise(); render(); }
@@ -1219,8 +1296,7 @@ const ACT = {
   goUe() { if (stage(cur()) < 3) return; go('ue'); },
   ueSchalter() { const c = cur(), an = uebAn(c); c.ueAn = !an; if (!an && !uebAn(c)) return go('ue'); save(); render(); },
   goSign() { if (stage(cur()) < 3) return; go('sign'); },
-  ue(ds) { const u = cur().ue; u[ds.f] = ds.v; if (ds.f === 'funk' && ds.v === 'nein') { delete u.ersatzArt; delete u.ersatz; } save(); render(); },
-  nachweis(ds) { cur().ue.noPhoto = ds.v === 'foto' ? { on: false, reason: '' } : { on: true, art: ds.v, reason: NACHWEIS_TXT[ds.v] || '' }; save(); render(); },
+  ue(ds) { const u = cur().ue; u.test = testArt(u); u[ds.f] = ds.v; delete u.noPhoto; if (u.ersatzArt === KEIN_ERSATZ) delete u.ersatzArt; save(); render(); },
   ueDone() { const u = cur().ue; if (ueMissing(u).length) return; u.doneAt = Date.now(); delete u.sentence; u.sentence = ueSentence(cur()); cur().ueAn = true; save(); go('sign'); },
   async doClose() {
     const c = cur();
@@ -1561,7 +1637,8 @@ async function renderPdf(c, pageRef) {
   const infoCols = [
     ['KUNDE', [[c.kunde || '–', true], ...addrLines(c).map(l => [l]), [c.land], ...(c.ap ? [['Ansprechpartner: ' + c.ap]] : KONTAKTE.filter(([k]) => c[k]?.name).map(([k, l]) => [`${l}: ${c[k].name}`]))]],
     ['EINSATZ', [[ARTEN[c.art].name], [dateStr], [c.times.ende ? `Ankunft ${fmtT(tv(c.times.ankunft))} · Ende ${fmtT(tv(c.times.ende))}` : ''], ['Techniker: ' + (settings.name || '–')], ...(ueAn ? [] : [[zustandSatz]])]],
-    ...(!ueAn ? [] : [['ÜBERGABE', [[u.funk === 'ja' ? 'Funktionstest durchgeführt' : 'Kein Funktionstest: ' + funkTxt(u)], [u.prod === 'ja' ? 'Test unter Produktionsbedingungen: Ja' : 'Test unter Produktionsbedingungen: Nein'], ...(u.prod === 'nein' ? [['Grund: ' + (u.prodReason === 'Sonstiges' ? u.prodText : u.prodReason)], [ersatzTxt(u) === KEIN_ERSATZ ? KEIN_ERSATZ : ersatzTxt(u) && 'Ersatzweise: ' + ersatzTxt(u)]] : []), [zustandSatz]]]])];
+    ...(!ueAn ? [] : [['ÜBERGABE', u.test ? [[{ prod: 'In laufender Produktion getestet', ohne: 'Ohne laufende Produktion getestet', gar: 'Kein Funktionstest möglich' }[u.test]],
+      [u.test === 'ohne' && ersatzTxt(u)], [u.test === 'ohne' ? 'Grund: ' + prodTxt(u) : u.test === 'gar' && 'Grund: ' + funkTxt(u)], [zustandSatz]] : [[u.funk === 'ja' ? 'Funktionstest durchgeführt' : 'Kein Funktionstest: ' + funkTxt(u)], [u.prod === 'ja' ? 'Test unter Produktionsbedingungen: Ja' : 'Test unter Produktionsbedingungen: Nein'], ...(u.prod === 'nein' ? [['Grund: ' + (u.prodReason === 'Sonstiges' ? u.prodText : u.prodReason)], [ersatzTxt(u) === KEIN_ERSATZ ? KEIN_ERSATZ : ersatzTxt(u) && 'Ersatzweise: ' + ersatzTxt(u)]] : []), [zustandSatz]]]])];
   const infoLines = infoCols.map(([, ls]) => ls.filter(l => l[0]).flatMap(([t, b]) => wrap(t, b ? FB : F, b ? 10.5 : 8.5, colW).map(w => [w, b])));
   const ih = 30 + Math.max(...infoLines.map(l => l.length)) * 12.5;
   R(M, y - ih, CW, ih, C.s);
