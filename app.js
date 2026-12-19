@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.10.1';
+const APP_VERSION = '0.10.2';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -889,12 +889,24 @@ function render() {
     const k = el.dataset.pg || 'seite', ziel = el.children[+el.dataset.show];
     el.scrollTop = alt[k] ?? (el.dataset.show && ziel ? ziel.offsetTop - el.offsetTop - ziel.offsetHeight : 0);   // Schrittliste: aktueller Schritt sichtbar
   });
+  zeilen();
 }
+// Auswahlfelder füllen die Zeile. Bliebe in der letzten Zeile nur eins übrig (Riesenbalken), rutscht eins aus der Zeile darüber mit runter.
+function zeilen() {
+  document.querySelectorAll('.chips').forEach(box => {
+    box.querySelector(':scope>.um')?.remove();
+    const ch = [...box.querySelectorAll(':scope>.chip')], n = ch.length; if (n < 4) return;
+    const oben = ch.map(x => x.offsetTop), letzte = oben[n - 1], davor = oben[n - 2];
+    if (letzte === davor || oben.filter(t => t === davor).length < 3) return;
+    const um = document.createElement('i'); um.className = 'um'; box.insertBefore(um, ch[n - 2]);
+  });
+}
+window.addEventListener('resize', zeilen);
 let letzterOrt = '';
 function go(view) { ui.view = view; ui.keep = ''; letzterOrt = ''; render(); }
 
 function modal(html) {
-  const m = $('#modal'); m.innerHTML = `<div class="sheet">${html}</div>`; m.hidden = false;
+  const m = $('#modal'); m.innerHTML = `<div class="sheet">${html}</div>`; m.hidden = false; zeilen();
   return new Promise(res => {
     m.onclick = e => {
       const b = e.target.closest('[data-m]'); if (e.target === m) { m.hidden = true; res(null); }

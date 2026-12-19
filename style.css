@@ -94,6 +94,10 @@ h2{font-size:19px;line-height:1.3;margin:0}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
 .chip{border:0;background:var(--chip);border-radius:22px;padding:4px 16px;line-height:1.25;min-height:44px;font-size:16px;font-weight:500;color:var(--text);cursor:pointer;text-align:left}
 .chip.on{background:var(--dark);color:#fff}
+/* Auswahlfelder füllen jede Zeile ganz aus, kein Leerraum rechts */
+.chips:not(.ins)>.chip:not(:only-child){flex:1 1 auto;text-align:center}
+@media (orientation:portrait){.sort>.chip{flex:1 1 auto;text-align:center} .sort>.grow{display:none}}
+.chips>.um{flex:0 0 100%;height:0} .chips>.um~.chip{margin-top:-8px}
 
 /* Reiter: außen 12, Innenabstand 4 → innen 8 */
 .tabs{display:flex;background:#DEDEDE;border-radius:12px;padding:4px;gap:4px}
@@ -298,3 +302,4 @@ textarea.inp{height:auto;min-height:84px;padding:11px 14px;resize:none}
 .sw::before{content:'';position:absolute;inset:6px 0;border-radius:16px;background:#B9B9B9;transition:background .15s}
 .sw::after{content:'';position:absolute;top:9px;left:3px;width:26px;height:26px;border-radius:13px;background:#fff;transition:transform .15s}
 .sw.on::before{background:var(--dark)} .sw.on::after{transform:translateX(24px)}
+@media (orientation:landscape){.dir .chips>.um~.chip{margin-top:-6px}}
