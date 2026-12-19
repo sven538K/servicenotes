@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.10.2';
+const APP_VERSION = '0.10.3';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -594,8 +594,8 @@ V.kunde = () => {
 };
 
 V.settings = () => { const cl = CHECKLIST; return shell(`<h1>Einstellungen</h1>
-    <div class="two"><div class="spalte">${bkCard()}
-    <div class="card stack"><div class="lbl">App</div>
+    <div class="two einst"><div class="spalte">${bkCard()}
+    <div class="card stack zuletzt"><div class="lbl">App</div>
       <div class="small"><b>Version ${APP_VERSION}</b> · Alles bleibt auf diesem Gerät.</div>
       <button class="btn sec" data-act="updateSuchen">Nach Update suchen</button>
     </div></div><div class="spalte">
