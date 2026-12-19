@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.14.2';
+const APP_VERSION = '0.14.3';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -793,8 +793,12 @@ function kundenWahl() {
 }
 // Gerätetyp beim Anlegen von Hand: Vorschläge aus der Checklisten-Datei (`typen`) und allen Einsätzen. Leerzeichen und Striche sind beim Suchen egal
 const typKurz = s => String(s || '').toUpperCase().replace(/[\s-]+/g, '');
+// Schreibweise wie in der Checklisten-Datei (z. B. mit kleinem e am Ende), alles andere groß
+const typText = s => { const k = typKurz(s); return (k && (Array.isArray(CHECKLIST.typen) ? CHECKLIST.typen : []).find(t => typKurz(t) === k)) || gross(s); };
+// Das Feld zeigt Großbuchstaben, außer der Typ steht schon genau so in der Datei
+const typFeld = i => { i.style.textTransform = i.value && typText(i.value) === i.value ? 'none' : ''; };
 function typListe() {
-  const m = new Map(), dazu = t => { t = gross(String(t || '').replace(/^\s*MESSKOPF\s+/i, '')); if (t && !m.has(typKurz(t))) m.set(typKurz(t), t); };
+  const m = new Map(), dazu = t => { t = typText(String(t || '').replace(/^\s*MESSKOPF\s+/i, '')); if (t && !m.has(typKurz(t))) m.set(typKurz(t), t); };
   (Array.isArray(CHECKLIST.typen) ? CHECKLIST.typen : []).forEach(dazu); cases.forEach(c => c.devices.forEach(d => dazu(d.typ)));
   // Solange es keine Typen gibt, wenigstens die Gerätearten
   if (!m.size) (CHECKLIST.families || []).forEach(f => dazu(f.match?.[0]));
@@ -815,7 +819,8 @@ const kundenZu = () => document.querySelectorAll('.kliste').forEach(l => { l.hid
 document.addEventListener('focusin', e => { if (e.target.id === 'nd-typ') { typWahl(); return; } if (e.target.id === 'nc-kunde') { kundenWahl(); return; } if (!e.target.closest?.('.kwahl,.kliste')) kundenZu(); });
 document.addEventListener('click', e => { const i = e.target; if (i.dataset?.cas !== undefined && i.value === CAS) i.setSelectionRange(3, 3); });   // Cursor hinter „CAS“
 document.addEventListener('pointerdown', e => { if (!e.target.closest('.kwahl,.kliste')) kundenZu(); });
-document.addEventListener('input', e => { if (e.target.id === 'nc-kunde') kundenWahl(); if (e.target.id === 'nd-typ') typWahl(); });
+document.addEventListener('input', e => { if (e.target.id === 'nc-kunde') kundenWahl(); if (e.target.id === 'nd-typ') { typFeld(e.target); typWahl(); } });
+document.addEventListener('focusout', e => { const i = e.target; if (i.id === 'nd-typ' && typText(i.value) !== gross(i.value)) { i.value = typText(i.value); typFeld(i); } });
 window.visualViewport?.addEventListener('resize', () => { if ($('.kliste')?.hidden === false) { kundenWahl(); typWahl(); } });
 document.addEventListener('scroll', e => { if (e.target.classList?.contains('sheet')) kundenZu(); }, true);
 function readForm() {
@@ -1309,7 +1314,7 @@ const ACT = {
     if (r) { evPush(cur(), r.d, evNeu(r.a, r.t.slice(0, 5))); saveReise(); render(); }
   },
   // Typ übernehmen und gleich weiter zur Seriennummer
-  pickTyp(ds) { const sn = $('#modal [name=sn]'); $('#nd-typ').value = ds.k; kundenZu(); if (!sn.value) sn.focus(); else $('#nd-typ').blur(); },
+  pickTyp(ds) { const sn = $('#modal [name=sn]'); $('#nd-typ').value = ds.k; typFeld($('#nd-typ')); kundenZu(); if (!sn.value) sn.focus(); else $('#nd-typ').blur(); },
   pickCase(ds) { document.querySelectorAll('#nd-case .chip').forEach(b => b.classList.toggle('on', b.dataset.k === ds.k)); $('#nd-child').hidden = ds.k === 'parent'; },
   async addDev() {
     const c = cur();
@@ -1328,7 +1333,7 @@ const ACT = {
     const sn = gross(r.sn);
     if (!SN_RE.test(sn) && !confirm(`„${sn}“ passt zu keinem bekannten Seriennummer-Format (SN-2042-0091 oder 13053/580-0211). Trotzdem übernehmen?`)) return;
     if (c.devices.some(d => gross(d.sn) === sn)) { toast('Seriennummer gibt es schon'); return; }
-    c.devices.push(newDevice(c, sn, gross(r.typ), child)); save(); render();
+    c.devices.push(newDevice(c, sn, typText(r.typ), child)); save(); render();
   },
   filter(ds) { ui.filter = ds.f; render(); },
   group(ds) { ui.group = ds.g; render(); },
