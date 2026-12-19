@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.14.0';
+const APP_VERSION = '0.14.1';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -32,6 +32,9 @@ const digits = s => String(s || '').replace(/\D/g, '');
 // Gerätedaten und Case-Nummern immer groß: GROSS fürs Feld (Anzeige + Tastatur), gross() für den Wert
 const GROSS = 'data-gross autocapitalize="characters" autocorrect="off" spellcheck="false" autocomplete="off"';
 const gross = s => (s || '').trim().toUpperCase();
+// Case-Nummern: „CAS“ steht schon im Feld, getippt wird nur die Nummer. Nur „CAS“ heißt leer, eingefügtes „CASCAS…“ und Leerzeichen werden bereinigt, reine Nummern ergänzt
+const CAS = 'CAS', CASFELD = `${GROSS} inputmode="numeric" data-cas`;
+const casNr = s => { const v = gross(s).replace(/^(CAS\s*)+(?=CAS)/, '').replace(/^CAS\s+/, 'CAS').replace(/^(?=\d+-\d{4}$)/, 'CAS'); return /^CAS[\s-]*$/.test(v) ? '' : v; };
 const clone = o => JSON.parse(JSON.stringify(o));
 const ICON = {
   plan: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/></svg>',
@@ -188,8 +191,8 @@ function bkCard() {
   const st = bk.dirtySince ? '<span class="badge b-rep">Änderungen nicht gesichert</span>' : bk.at ? '<span class="badge b-ok">✓ alles gesichert</span>' : '';
   return `<div class="card stack"><div class="row"><div class="lbl grow" style="margin:0">Datensicherung</div>${st}</div>
     <div class="small">${bk.at ? `Letzte Sicherung: <b>${fmtDT(bk.at)}</b> · ${nOf(bk.cases, 'Einsatz', 'Einsätze')}, ${nOf(bk.photos, 'Foto', 'Fotos')}` : 'Noch keine Sicherung gemacht.'}</div>
-    <button class="btn sec" data-act="backup" ${cases.length ? '' : 'disabled'}>Alles sichern (eine Datei)</button>
-    <label class="btn ghost">Sicherung einspielen (.zip)<input type="file" accept=".zip,application/zip" data-restore hidden></label>
+    <button class="btn sec" data-act="backup" ${cases.length || eigene.length ? '' : 'disabled'}>Alles sichern (eine Datei)</button>
+    <label class="btn sec">Sicherung einspielen (.zip)<input type="file" accept=".zip,application/zip" data-restore hidden></label>
     <div class="small muted">Enthält Kundendaten und Fotos, also nur privat ablegen. Eine Kopie auf einem zweiten Gerät hilft auch, wenn das iPad weg ist.</div></div>`;
 }
 async function buildBackup() {
@@ -199,7 +202,7 @@ async function buildBackup() {
   let intervals = {}; try { intervals = JSON.parse(localStorage.getItem('sn-intervals') || '{}'); } catch { }
   const zip = new JSZip();
   zip.file('sicherung.json', JSON.stringify({ format: BK_FORMAT, version: BK_VERSION, app: APP_VERSION, at, cases: list,
-    photos: photos.map(({ id, ts, label, caseId }) => ({ id, ts, label, caseId })), settings, intervals, checklist: CHECKLIST.demo ? null : CHECKLIST }), { compression: 'DEFLATE' });
+    photos: photos.map(({ id, ts, label, caseId }) => ({ id, ts, label, caseId })), settings, intervals, kunden: eigene, checklist: CHECKLIST.demo ? null : CHECKLIST }), { compression: 'DEFLATE' });
   for (const p of photos) zip.file(`fotos/${p.id}.jpg`, await p.blob.arrayBuffer());   // JPEG ist schon komprimiert
   const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/zip' });
   return { blob, at, cases: list.length, photos: photos.length, missing };
@@ -220,6 +223,8 @@ function planRestore(j) {
   j.cases.forEach(b => { const l = cases.find(c => c.id === b.id); const tb = stand(b), tl = stand(l);
     (!l ? plan.neu : tb > tl ? plan.ersetzt : tb === tl ? plan.gleich : plan.behalten).push(b); });
   const keep = new Set(plan.behalten.map(c => c.id));
+  const kOk = k => k && typeof k.kunde === 'string' && k.kunde.trim() && typeof k.id === 'string';
+  plan.kunden = (Array.isArray(j.kunden) ? j.kunden : []).filter(k => kOk(k) && !((eigene.find(e => e.id === k.id)?.createdAt || 0) >= (+k.createdAt || 1)));
   plan.photos = j.photos.filter(p => !photoMeta.has(p.id) && !keep.has(p.caseId));
   return plan;
 }
@@ -227,17 +232,22 @@ async function applyRestore({ zip, j }, plan) {
   const photos = []; let missing = 0;
   for (const m of plan.photos) { const f = zip.file(`fotos/${m.id}.jpg`); if (!f) { missing++; continue; }
     photos.push({ id: m.id, ts: m.ts, label: m.label, caseId: m.caseId, blob: new Blob([await f.async('arraybuffer')], { type: 'image/jpeg' }) }); }
-  const wasEmpty = !cases.length, put = [...plan.neu, ...plan.ersetzt];
+  const wasEmpty = !cases.length && !eigene.length, put = [...plan.neu, ...plan.ersetzt];
   await DB.putAll(put, photos);
   photos.forEach(p => { photoURL.set(p.id, URL.createObjectURL(p.blob)); photoMeta.set(p.id, { ts: p.ts, label: p.label }); });
   cases = [...cases.filter(c => !put.some(n => n.id === c.id)), ...put];
+  if (plan.kunden.length) {
+    const x = v => typeof v === 'string' ? v : '', p = k => ({ name: x(k?.name), tel: x(k?.tel) });
+    eigene = [...eigene.filter(e => !plan.kunden.some(k => k.id === e.id)), ...plan.kunden.map(k => ({ id: k.id, eigen: true, createdAt: +k.createdAt || 1, kunde: k.kunde, adr: { str: x(k.adr?.str), plz: x(k.adr?.plz), ort: x(k.adr?.ort) }, land: x(k.land), kontakt: p(k.kontakt), resp: p(k.resp) }))];
+    saveEigene();
+  }
   // Einstellungen nur ergänzen, nichts auf diesem Gerät überschreiben
   ['name', 'firma'].forEach(k => { if (!settings[k] && j.settings?.[k]) settings[k] = String(j.settings[k]); });
   localStorage.setItem('sn-settings', JSON.stringify(settings));
   let iv = {}; try { iv = JSON.parse(localStorage.getItem('sn-intervals') || '{}'); } catch { }
   localStorage.setItem('sn-intervals', JSON.stringify({ ...(j.intervals || {}), ...iv }));
   if (CHECKLIST.demo && j.checklist?.format === 'servicenotes-checklisten' && j.checklist.fallback?.steps) { CHECKLIST = j.checklist; localStorage.setItem('sn-checklist', JSON.stringify(CHECKLIST)); }
-  if (wasEmpty) { bk = { at: j.at, cases: j.cases.length, photos: j.photos.length }; saveBk(); } else if (put.length) markDirty();
+  if (wasEmpty) { bk = { at: j.at, cases: j.cases.length, photos: j.photos.length }; saveBk(); } else if (put.length || plan.kunden.length) markDirty();
   return missing;
 }
 function busy(text) { const m = $('#modal'); m.onclick = null; m.innerHTML = `<div class="sheet"><h2>${esc(text)}</h2><div class="small muted">Bitte kurz warten und die App offen lassen.</div></div>`; m.hidden = false; return () => { m.hidden = true; }; }
@@ -537,7 +547,7 @@ function photoGrid(list, need, ctx, locked, key) {
   return key ? pg(key, items.join(''), 'photos') : `<div class="photos">${items.join('')}</div>`;
 }
 function noPhotoBox(obj, ctx) {
-  if (!obj?.on) return `<button class="btn ghost" data-act="noPhoto" data-ctx="${ctx}">Foto nicht möglich?</button>`;
+  if (!obj?.on) return `<button class="btn sec kl" data-act="noPhoto" data-ctx="${ctx}">Foto nicht möglich?</button>`;
   return `<div class="followup"><div class="h">Foto nicht möglich – wird im Bericht markiert</div>
     <label class="field">Warum? (Pflicht)<textarea class="inp" data-bind="${ctx}.noPhoto.reason" placeholder="z. B. Fotoverbot beim Kunden">${esc(obj.reason)}</textarea></label>
     <button class="btn sec" data-act="noPhoto" data-ctx="${ctx}">Doch ein Foto machen</button></div>`;
@@ -610,18 +620,22 @@ V.archiv = () => fertigListe('archiv', true);
 /* Monatskalender: von wann bis wann jede Reise geht, auch geplante (keine Stunden, Wunsch von Sven). ui.zMonat = 'JJJJ-MM'.
    Geplant: Termin. Gestartet: Termin und gebuchte Tage zusammen. Erledigt: nur die gebuchten Tage (ohne Buchungen der Termin) */
 function reiseSpanne(c) {
-  const t = reiseTage(c), T = c.von || c.woche ? [c.von || c.woche, terminEnde(c)] : [], x = (phase(c) === 'done' && t.length ? t : [...t, ...T]).sort();
-  return x.length ? { c, von: x[0], bis: x.at(-1) } : null;
+  const t = reiseTage(c), T = c.von || c.woche ? [c.von || c.woche, terminEnde(c)] : [], ph = phase(c), b = (x, art) => ({ c, art, von: x[0], bis: x.at(-1) });
+  if (!t.length || !T.length) return t.length || T.length ? [b(t.length ? t : T, ph)] : [];
+  if (ph === 'done') return [b(t, ph)];
+  // Termin liegt weit weg von den gebuchten Tagen: zwei Balken, kein durchgehender über Wochen
+  if (T[0] > addDays(t.at(-1), 4) || T[1] < addDays(t[0], -4)) return [b(t, ph), ...(T[0] > t.at(-1) ? [b(T, 'plan')] : [])];
+  return [b([...t, ...T].sort(), ph)];
 }
 function zeitMonat() {
   const mon = ui.zMonat || today().slice(0, 7), eins = mon + '-01', ART = { plan: 'Geplant', run: 'In Arbeit', done: 'Erledigt' };
-  const R = cases.filter(c => c.v === 2).map(reiseSpanne).filter(Boolean).sort((a, b) => a.von < b.von ? -1 : a.von > b.von ? 1 : a.bis > b.bis ? -1 : 1);
+  const R = cases.filter(c => c.v === 2).flatMap(reiseSpanne).sort((a, b) => a.von < b.von ? -1 : a.von > b.von ? 1 : a.bis > b.bis ? -1 : 1);
   let wochen = '';
   for (let w = monday(eins); w.slice(0, 7) <= mon; w = addDays(w, 7)) {
     const so = addDays(w, 6), zeilen = [], tagNr = d => Math.round((dayOf(d) - dayOf(w)) / 864e5);
     const balken = R.filter(x => x.von <= so && x.bis >= w).map(x => {
       const a = Math.max(0, tagNr(x.von)), b = Math.min(6, tagNr(x.bis)); let z = zeilen.findIndex(e => e < a); if (z < 0) z = zeilen.length; zeilen[z] = b;
-      return `<button class="rb ${phase(x.c)} ${x.von < w ? 'vor' : ''} ${x.bis > so ? 'nach' : ''}" style="grid-column:${a + 2}/${b + 3};grid-row:${z + 2}" data-act="openZeiten" data-id="${x.c.id}"><b>${esc(x.c.kunde || x.c.parent || 'Einsatz')}</b><small>${x.von === x.bis ? dm(x.von) : `${dm(x.von)} – ${dm(x.bis)}`}</small></button>`;
+      return `<button class="rb ${x.art} ${x.von < w ? 'vor' : ''} ${x.bis > so ? 'nach' : ''}" style="grid-column:${a + 2}/${b + 3};grid-row:${z + 2}" data-act="openZeiten" data-id="${x.c.id}"><b>${esc(x.c.kunde || x.c.parent || 'Einsatz')}</b><small>${x.von === x.bis ? dm(x.von) : `${dm(x.von)} – ${dm(x.bis)}`}</small></button>`;
     }).join('');
     const tage = Array.from({ length: 7 }, (_, i) => { const d = addDays(w, i); return `<div class="mt ${d.startsWith(mon) ? '' : 'fremd'}" style="grid-column:${i + 2}"><span class="${d === today() ? 'heute' : ''}">${+d.slice(8)}</span></div>`; }).join('');
     wochen += `<div class="mo" style="--z:${Math.max(1, zeilen.length)}"><b class="mw">KW ${kwOf(w).kw}</b>${tage}${balken}</div>`;
@@ -646,9 +660,9 @@ V.reise = () => {
     return `<div class="card stack" data-karte="${d}"><h2>${d === heute ? 'Heute · ' : ''}${wtag(d)} ${dm(d)}</h2>
       ${Object.keys(KAT).some(k => r.sum[k]) ? `<div class="zsum">${Object.entries(KAT).filter(([k]) => r.sum[k]).map(([k, n]) => `<span>${n} <b>${std(r.sum[k])}</b></span>`).join('')}</div>` : ''}
       ${zuLang(d) ? `<div class="zlang">Über 10 Stunden: ${std(aktiv(d))} aktive Arbeitszeit<small>Arbeitszeit extern und Fahrzeugführer</small></div>` : ''}${tagBalken(c, d)}
-      ${r.fehlt.map(f => `<div class="zfehlt"><span class="grow"><b>${f.n} fehlt</b><small>${f.v?.e ? `zwischen ${f.v.t} ${esc(f.v.n)} und ${f.x.t} ${esc(f.x.n)}` : `vor ${f.x.t} ${esc(f.x.n)}`}${f.v?.unklar ? `. ${std(f.v.min)} Std. zählen noch nicht.` : ''}</small></span><button class="btn ghost" data-act="evPasst" data-d="${d}" data-id="${esc(f.x.e.id)}">Passt so</button><button class="btn pri" data-act="evAdd" data-nach="1" data-d="${d}" data-a="${f.a}">Nachtragen</button></div>`).join('')}
+      ${r.fehlt.map(f => `<div class="zfehlt"><span class="grow"><b>${f.n} fehlt</b><small>${f.v?.e ? `zwischen ${f.v.t} ${esc(f.v.n)} und ${f.x.t} ${esc(f.x.n)}` : `vor ${f.x.t} ${esc(f.x.n)}`}${f.v?.unklar ? `. ${std(f.v.min)} Std. zählen noch nicht.` : ''}</small></span><button class="btn sec kl" data-act="evPasst" data-d="${d}" data-id="${esc(f.x.e.id)}">Passt so</button><button class="btn pri" data-act="evAdd" data-nach="1" data-d="${d}" data-a="${f.a}">Nachtragen</button></div>`).join('')}
       ${r.p.length ? `<div class="zt">${r.p.map(x => { const dauer = x.bis ? `<span class="zt-s ${x.unklar ? 'unklar' : x.kat || 'null'}">${x.unklar ? `${x.unklar} fehlt` : x.kat ? `${KAT[x.kat]} <b>${std(x.min)}</b>` : 'zählt nicht'}</span>` : '';
-        return x.e ? `<button class="zt-e" data-act="evEdit" data-d="${d}" data-id="${esc(x.e.id)}"><b>${x.t}</b><span class="grow">${esc(x.n)}${MIT[x.e.mit] ? ` · ${MIT[x.e.mit][0]}` : ''}</span>${dauer}<span class="pfeil">›</span></button>` : `<div class="zt-e"><b>${x.t}</b><span class="grow">Weiter vom Vortag</span>${dauer}</div>`; }).join('')}${ueber && letzte.kat ? `<div class="zt-e"><b>24:00</b><span class="grow">Geht am nächsten Tag weiter</span><button class="btn ghost" data-act="ueber" data-d="${d}">aufheben</button></div>` : ''}</div>` : ''}
+        return x.e ? `<button class="zt-e" data-act="evEdit" data-d="${d}" data-id="${esc(x.e.id)}"><b>${x.t}</b><span class="grow">${esc(x.n)}${MIT[x.e.mit] ? ` · ${MIT[x.e.mit][0]}` : ''}</span>${dauer}<span class="pfeil">›</span></button>` : `<div class="zt-e"><b>${x.t}</b><span class="grow">Weiter vom Vortag</span>${dauer}</div>`; }).join('')}${ueber && letzte.kat ? `<div class="zt-e"><b>24:00</b><span class="grow">Geht am nächsten Tag weiter</span><button class="btn sec kl" data-act="ueber" data-d="${d}">Aufheben</button></div>` : ''}</div>` : ''}
       ${r.offen && d !== heute ? `<div class="lockinfo warnbox">${ICON.warn}<span class="grow">Der Tag hat noch kein Ende. Die Zeit nach ${letzte.t} zählt noch nicht.</span></div>` : ''}
       ${ueber ? '' : !vorschlag && ui.zAuf !== d ? `<div class="chips"><button class="chip" data-act="zAuf" data-d="${d}">+ Eintrag nachtragen</button></div>` : `<div class="field">${!vorschlag ? 'Eintrag nachtragen' : r.p.length ? 'Als Nächstes' : 'Womit geht der Tag los?'}<div class="chips voll-chips">${FELD_REIHEN.flat().map(id => chip(id, esc(EV[id][0]), vorschlag && next[0]?.id === id)).join('')}${chip('', 'Anderes …')}${r.offen ? `<button class="chip" data-act="ueber" data-d="${d}">Über Mitternacht</button>` : ''}</div></div>`}</div>`;
   };
@@ -659,31 +673,48 @@ V.reise = () => {
     ${pg('reise', zeitUeberblick(c) + karte(heute) + zeigen.filter(d => d !== heute).map(karte).join(''), 'cols oben')}</main>${imEinsatz ? caseBar(c) : ''}`;
 };
 
-// Kunden ergeben sich aus den Einsätzen, es gibt keine zweite Datenhaltung. Der neueste Einsatz mit Angaben zählt.
+// Kunden ergeben sich aus den Einsätzen. Der neueste Einsatz mit Angaben zählt.
+// Dazu kommen Kunden, die Sven ohne Einsatz angelegt oder bearbeitet hat (localStorage, stecken mit in der Sicherung)
+let eigene = (() => { try { const l = JSON.parse(localStorage.getItem('sn-kunden') || '[]'); return Array.isArray(l) ? l : []; } catch { return []; } })();
+const saveEigene = () => { localStorage.setItem('sn-kunden', JSON.stringify(eigene)); markDirty(); };
+const ortLand = k => [k.adr?.ort, k.land].filter(Boolean).join(', ');
 function kundenListe() {
-  const m = new Map();
-  cases.filter(c => c.v === 2 && c.kunde).sort((a, b) => b.createdAt - a.createdAt).forEach(c => { const k = c.kunde.trim().toLowerCase(); if (!m.has(k)) m.set(k, []); m.get(k).push(c); });
-  return [...m.values()].map(list => {
-    const first = f => list.find(f), a = first(c => addrLines(c).length), o = { list, kunde: list[0].kunde, land: first(c => c.land)?.land || '' };
+  // Gleicher Name, anderer Ort oder anderes Land = eigener Kunde. Fehlt eine Angabe, gehört der Einsatz nur dazu, wenn es genau einen passenden Kunden gibt
+  const n = s => (s || '').trim().toLowerCase(), g = [], passt = (a, b) => !a || !b || a === b;
+  const alle = [...cases.filter(c => c.v === 2 && c.kunde), ...eigene].map(c => ({ c, name: n(c.kunde), ort: n(c.adr?.ort), land: n(c.land) }));
+  alle.sort((a, b) => (!!b.ort + !!b.land) - (!!a.ort + !!a.land) || b.c.createdAt - a.c.createdAt).forEach(x => {
+    const t = g.filter(y => y.name === x.name && passt(y.ort, x.ort) && passt(y.land, x.land)), y = t.length === 1 ? t[0] : t.find(y => y.ort === x.ort && y.land === x.land);
+    if (y) { y.list.push(x.c); y.ort ||= x.ort; y.land ||= x.land; } else g.push({ ...x, list: [x.c] });
+  });
+  return g.map(({ list: alles, name, ort, land }) => {
+    alles.sort((a, b) => b.createdAt - a.createdAt);
+    const list = alles.filter(c => !c.eigen), eig = alles.filter(c => c.eigen);
+    const first = f => alles.find(f), a = first(c => addrLines(c).length), o = { list, eig, key: [name, ort, land].join('|'), kunde: alles[0].kunde, land: first(c => c.land)?.land || '' };
     if (a) o.adr = a.adr || { str: a.adresse, plz: '', ort: '' };
-    KONTAKTE.forEach(([k]) => { const c = first(c => kontaktOf(c, k).name || kontaktOf(c, k).tel); if (c) o[k] = kontaktOf(c, k); });
+    KONTAKTE.forEach(([k]) => { const c = first(c => c.eigen || kontaktOf(c, k).name || kontaktOf(c, k).tel); if (c) o[k] = kontaktOf(c, k); });
     return o;
-  }).sort((a, b) => a.kunde.localeCompare(b.kunde, 'de'));
+  }).sort((a, b) => a.kunde.localeCompare(b.kunde, 'de') || ortLand(a).localeCompare(ortLand(b), 'de'));
 }
+function kundeFelder(k) {
+  const a = k.adr || {}, f = (id, label, v, attr = '') => `<label class="field">${label}<input class="inp" name="${id}" value="${esc(v || '')}" autocomplete="off" ${attr}></label>`;
+  return `${f('kunde', 'Firma', k.kunde)}${f('str', 'Straße und Hausnummer', a.str)}<div class="grid-ort">${f('plz', 'Postleitzahl', a.plz, 'inputmode="numeric"')}${f('ort', 'Stadt', a.ort)}${f('land', 'Land', k.land)}</div>
+    ${KONTAKTE.map(([n, l]) => `<div class="grid2">${f(n + '_name', l, k[n]?.name)}${f(n + '_tel', 'Telefon', k[n]?.tel, 'type="tel"')}</div>`).join('')}`;
+}
+const kundeAus = r => { const t = x => (r[x] || '').trim(); return { id: uid(), eigen: true, createdAt: Date.now(), kunde: t('kunde'), adr: { str: t('str'), plz: t('plz'), ort: t('ort') }, land: t('land'), ...Object.fromEntries(KONTAKTE.map(([n]) => [n, { name: t(n + '_name'), tel: t(n + '_tel') }])) }; };
 V.kunden = () => {
   const all = kundenListe(), list = all.filter(k => hit(k.kunde, ...addrLines(k), k.land, k.kontakt?.name, k.resp?.name));
-  return shell(`<div><h1>Kunden</h1><div class="small muted">Entsteht automatisch aus deinen Einsätzen.</div></div>
+  return shell(`<div class="row"><div class="grow"><h1>Kunden</h1><div class="small muted">Kunden aus Einsätzen stehen automatisch hier.</div></div><button class="btn pri" data-act="neuKunde">+ Kunde</button></div>
     ${all.length ? searchBox('Kunde, Ort oder Ansprechpartner') : ''}
-    ${pg('kunden', list.map(k => `<div class="card case" data-act="openKunde" data-k="${esc(k.kunde.trim().toLowerCase())}"><div class="main"><b>${esc(k.kunde)}</b><div class="small muted">${[...addrLines(k), k.land].filter(Boolean).map(esc).join(', ') || 'Noch keine Adresse'}</div><div class="small muted">${nOf(k.list.length, 'Einsatz', 'Einsätze')}</div></div><span class="pfeil">›</span></div>`).join('') || (all.length ? '<div class="card muted">Keine Treffer.</div>' : leer('people', 'Noch keine Kunden')), 'cols')}`);
+    ${pg('kunden', list.map(k => `<div class="card case" data-act="openKunde" data-k="${esc(k.key)}"><div class="main"><b>${esc(k.kunde)}</b><div class="small muted">${[...addrLines(k), k.land].filter(Boolean).map(esc).join(', ') || 'Noch keine Adresse'}</div><div class="small muted">${k.list.length ? nOf(k.list.length, 'Einsatz', 'Einsätze') : 'Noch kein Einsatz'}</div></div><span class="pfeil">›</span></div>`).join('') || (all.length ? '<div class="card muted">Keine Treffer.</div>' : leer('people', 'Noch keine Kunden')), 'cols')}`);
 };
-const curKunde = () => kundenListe().find(k => k.kunde.trim().toLowerCase() === ui.kunde);
+const curKunde = () => kundenListe().find(k => k.key === ui.kunde);
 V.kunde = () => {
   const k = curKunde(), dueKey = s => s.slice(3) + s.slice(0, 2);
   const l = k.list.find(c => c.closed?.at && c.devices.length), due = l && l.devices.filter(d => devStatus(l, d) !== 'fail').map(d => nextDue(l, d)).sort((a, b) => dueKey(a) < dueKey(b) ? -1 : 1)[0];
   return topbar(k.kunde, 'kunden') + `<main class="wrap">
     <div class="card stack"><div class="row"><div class="grow"><h2>${esc(k.kunde)}</h2><div class="small muted">${[...addrLines(k), k.land].filter(Boolean).map(esc).join(', ') || 'Noch keine Adresse'}</div></div>${due ? `<span class="badge b-open">${ARTEN[l.art].next.split(' ')[1]} ${due}</span>` : ''}<button class="btn sec small" data-act="editKunde">Bearbeiten</button></div>${kontaktHtml(k)}</div>
-    ${pg('kunde', k.list.map(c => `<div class="card case" data-act="open" data-hold="caseMenu" data-id="${c.id}"><div class="main"><b>${esc(ARTEN[c.art].name)}</b><div class="small muted">${{ done: 'erledigt ' + fmtD(c.closed?.at || 0), run: 'in Arbeit', plan: terminTxt(c) || 'geplant' }[phase(c)]} · ${esc(c.parent || 'ohne Parent-Case')}</div></div><span class="pfeil">›</span></div>`).join(''), 'cols')}</main>
-    <div class="bar"><span class="hint">${nOf(k.list.length, 'Einsatz', 'Einsätze')}</span><button class="btn pri" data-act="newCase" data-id="${k.list[0].id}">Neuer Einsatz bei diesem Kunden</button></div>`;
+    ${pg('kunde', k.list.map(c => `<div class="card case" data-act="open" data-hold="caseMenu" data-id="${c.id}"><div class="main"><b>${esc(ARTEN[c.art].name)}</b><div class="small muted">${{ done: 'erledigt ' + fmtD(c.closed?.at || 0), run: 'in Arbeit', plan: terminTxt(c) || 'geplant' }[phase(c)]} · ${esc(c.parent || 'ohne Parent-Case')}</div></div><span class="pfeil">›</span></div>`).join('') || leer('plan', 'Noch kein Einsatz'), 'cols')}</main>
+    <div class="bar"><span class="hint">${k.list.length ? nOf(k.list.length, 'Einsatz', 'Einsätze') : ''}</span><button class="btn pri" data-act="newCase" data-k="${esc(k.key)}">Neuer Einsatz bei diesem Kunden</button></div>`;
 };
 
 V.settings = () => { const cl = CHECKLIST; return shell(`<h1>Einstellungen</h1>
@@ -709,18 +740,33 @@ function caseForm(c) {
   const t = (id, label, val, ph = '', attr = '') => `<label class="field">${label}<input class="inp" id="nc-${id}" value="${esc(val)}" placeholder="${ph}" autocomplete="off" ${attr}></label>`;
   const adr = c.adr || { str: c.adresse, plz: '', ort: '' };
   return `<div class="form"><div class="card stack">
-    <div class="grid2">${t('parent', 'Parent-Case-Nr. (Pflicht)', c.parent, 'z. B. CAS43000-2026', GROSS)}
+    <div class="grid2">${t('parent', 'Parent-Case-Nr. (Pflicht)', c.parent || CAS, '', CASFELD)}
       <div class="field">Geplant für<button class="inp pick" id="nc-termin" data-act="pickTermin" data-von="${esc(c.von)}" data-bis="${esc(c.bis)}" data-woche="${esc(c.woche)}">${terminFeld(c)}</button></div></div>
     <div class="field">Einsatzart<div class="chips" id="nc-art">${Object.entries(ARTEN).map(([k, a]) => `<button class="chip ${k === (c.art || 'wk') ? 'on' : ''}" data-act="pickArt" data-k="${k}">${a.name}</button>`).join('')}</div></div></div>
   <div class="card stack"><div class="lbl">Kunde</div>
-    ${t('kunde', 'Firma', c.kunde, '', 'list="nc-kunden" data-kunde')}<datalist id="nc-kunden">${kundenListe().map(k => `<option value="${esc(k.kunde)}">`).join('')}</datalist>
+    <div class="kwahl">${t('kunde', 'Firma', c.kunde, '', 'data-kunde')}<div class="kliste" hidden></div></div>
     ${t('str', 'Straße und Hausnummer', adr.str)}
     <div class="grid-ort">${t('plz', 'Postleitzahl', adr.plz, '', 'inputmode="numeric"')}${t('ort', 'Stadt', adr.ort)}${t('land', 'Land', c.land)}</div></div>
   ${KONTAKTE.map(([k, l]) => { const x = kontaktOf(c, k); return `<div class="card stack"><div class="lbl">${l}</div><div class="grid2">${t(k + '-name', 'Name', x.name)}${t(k + '-tel', 'Telefon', x.tel, '', 'type="tel"')}</div></div>`; }).join('')}</div>`;
 }
+// Kundenauswahl unter dem Feld „Firma“: öffnet beim Antippen, Tippen grenzt ein. Liegt über oder unter dem Feld, je nachdem, wo neben der Tastatur Platz ist
+function kundenWahl() {
+  const i = $('#nc-kunde'), l = $('.kliste'); if (!i || !l) return;
+  const q = i.value.trim().toLowerCase(), alle = kundenListe().filter(k => [k.kunde, k.adr?.ort, k.land].join(' ').toLowerCase().includes(q));
+  l.innerHTML = alle.map(k => `<button class="kopt" data-act="pickKunde" data-k="${esc(k.key)}"><b>${esc(k.kunde)}</b><span>${esc(ortLand(k)) || 'Ohne Ort'}</span></button>`).join('');
+  l.hidden = !alle.length; if (l.hidden) return;
+  const v = window.visualViewport, o = v ? v.offsetTop : 0, r = i.getBoundingClientRect(), unten = o + (v ? v.height : innerHeight) - r.bottom - 12, oben = r.top - Math.max(o, $('.wrap').getBoundingClientRect().top) - 12;
+  const hoch = unten < 170 && oben > unten; l.classList.toggle('hoch', hoch); l.style.maxHeight = Math.max(57, Math.min(336, hoch ? oben : unten)) + 'px';
+}
+const kundenZu = () => { const l = $('.kliste'); if (l) l.hidden = true; };
+document.addEventListener('focusin', e => { if (e.target.id === 'nc-kunde') { kundenWahl(); return; } if (!e.target.closest?.('.kwahl')) kundenZu(); });
+document.addEventListener('click', e => { const i = e.target; if (i.dataset?.cas !== undefined && i.value === CAS) i.setSelectionRange(3, 3); });   // Cursor hinter „CAS“
+document.addEventListener('pointerdown', e => { if (!e.target.closest('.kwahl')) kundenZu(); });
+document.addEventListener('input', e => { if (e.target.id === 'nc-kunde') kundenWahl(); });
+window.visualViewport?.addEventListener('resize', () => { if ($('.kliste')?.hidden === false) kundenWahl(); });
 function readForm() {
   const v = id => $('#nc-' + id).value.trim(), t = $('#nc-termin').dataset;
-  return { art: document.querySelector('#nc-art .chip.on').dataset.k, von: t.von, bis: t.bis, woche: t.woche, parent: gross(v('parent')), kunde: v('kunde'), land: v('land'),
+  return { art: document.querySelector('#nc-art .chip.on').dataset.k, von: t.von, bis: t.bis, woche: t.woche, parent: casNr(v('parent')), kunde: v('kunde'), land: v('land'),
     adr: { str: v('str'), plz: v('plz'), ort: v('ort') }, ...Object.fromEntries(KONTAKTE.map(([k]) => [k, { name: v(k + '-name'), tel: v(k + '-tel') }])) };
 }
 // Ohne Parent-Case kein Einsatz. Ältere Einsätze ohne Nummer bleiben bearbeitbar.
@@ -784,7 +830,7 @@ CT.dev = c => {
       ${locked ? '' : `<div class="grid2"><button class="btn sec" data-act="addDev">+ Gerät</button><label class="btn pri">CE-Liste laden (Excel)<input type="file" accept=".xlsx,.csv,text/csv" data-import hidden></label></div>`}` : `
       <div class="filter"><div class="row"><div class="search grow">${ICON.search}<input inputmode="numeric" placeholder="Seriennummer" data-bind="search" value="${esc(ui.search)}"></div>${locked ? '' : `${mitFam(c) ? '<label class="btn sec">Excel laden<input type="file" accept=".xlsx,.csv,text/csv" data-import hidden></label>' : ''}<button class="btn sec" data-act="addDev">+ Gerät</button>`}</div>
       <div class="row wrap-r sort"><nav class="tabs mini">${[['typ', 'Gerätetyp'], ['sn', 'Seriennummer']].map(([g, l]) => `<button class="${ui.group === g ? 'on' : ''}" data-act="group" data-g="${g}">${l}</button>`).join('')}</nav>
-        ${['alle', 'offen', 'erledigt', 'probleme'].map(f => `<button class="chip ${ui.filter === f ? 'on' : ''}" data-act="filter" data-f="${f}">${f[0].toUpperCase() + f.slice(1)}</button>`).join('')}<span class="grow"></span>${locked || ui.selecting ? '' : '<button class="btn ghost" data-act="selMode">Auswählen</button>'}</div></div>
+        ${['alle', 'offen', 'erledigt', 'probleme'].map(f => `<button class="chip ${ui.filter === f ? 'on' : ''}" data-act="filter" data-f="${f}">${f[0].toUpperCase() + f.slice(1)}</button>`).join('')}<span class="grow"></span>${locked || ui.selecting ? '' : '<button class="btn sec kl" data-act="selMode">Auswählen</button>'}</div></div>
       ${pg('dev', rows || '<div class="muted small">Keine Treffer.</div>', 'devs')}`}</div></div>`;
 };
 CT.fotos = c => `<div class="haelften">${zustandCard(c, 'vorher', 'ph-vorher')}${alleFertig(c) || zustandOk(c.zustand.nachher) ? zustandCard(c, 'nachher', 'ph-nachher') : `<div class="card stack"><h2>Kundenzustand nachher</h2><div class="lockinfo">${ICON.lock}<span>Kommt, sobald alle Geräte erledigt sind.</span></div></div>`}</div>`;
@@ -811,8 +857,8 @@ function partsBody(step, a) {
   return `<div class="field">Schnellauswahl (tippen = +1)<div class="chips">${(step.presets || []).map(p => `<button class="chip" data-act="partAdd" data-v="${esc(p)}">+ ${esc(p)}</button>`).join('')}</div></div>
     <div class="row"><input class="inp grow" id="part-free" placeholder="Anderes Teil (z. B. mit Artikelnummer)"><button class="btn sec" data-act="partFree">Hinzufügen</button></div>
     ${list.length ? `<div class="stack">${list.map((p, i) => `<div class="row part"><b class="grow">${esc(p.name)}</b>
-      <button class="btn ghost" data-act="partQty" data-i="${i}" data-d="-1">−</button><b style="min-width:28px;text-align:center">${p.qty}</b><button class="btn ghost" data-act="partQty" data-i="${i}" data-d="1">+</button>
-      <button class="btn ghost" data-act="partDel" data-i="${i}">✕</button></div>`).join('')}</div>` : ''}
+      <button class="btn sec eck" data-act="partQty" data-i="${i}" data-d="-1">−</button><b style="min-width:28px;text-align:center">${p.qty}</b><button class="btn sec eck" data-act="partQty" data-i="${i}" data-d="1">+</button>
+      <button class="btn sec eck" data-act="partDel" data-i="${i}">✕</button></div>`).join('')}</div>` : ''}
     <div class="yn"><button class="btn ${a.st === 'ok' ? 'ok' : 'sec'}" data-act="ans" data-f="st" data-v="ok">Teile verbaut</button><button class="btn ${a.st === 'none' ? 'ok' : 'sec'}" data-act="ans" data-f="st" data-v="none">Keine Teile</button></div>`;
 }
 function stepBody(c, d, step, idx, a) {
@@ -849,7 +895,7 @@ function ceCard(c, d, locked) {
 function direktBody(c, d, locked) {
   const e = d.direkt, fail = e.st === 'fail', dis = locked ? 'disabled' : '';
   const st = stepsFor(c, d), gr = [...new Set([...st.filter(s => s.critical), ...st.filter(s => !s.critical)].flatMap(s => s.reasons || []))].filter(x => x !== 'Sonstiges');
-  const kopf = `<div class="card stack"><div class="row"><div class="grow"><h2>${esc(d.typ || 'ohne Typ')}</h2><div class="small muted">${[d.linie, caseTxt(c, d)].filter(Boolean).map(esc).join(' · ')}</div></div>${locked ? '' : `<button class="btn ghost" data-act="direktWeg" data-id="${d.id}">Zurücknehmen</button><button class="trash" data-act="delDev" aria-label="Gerät löschen">${ICON.trash}</button>`}</div>
+  const kopf = `<div class="card stack"><div class="row"><div class="grow"><h2>${esc(d.typ || 'ohne Typ')}</h2><div class="small muted">${[d.linie, caseTxt(c, d)].filter(Boolean).map(esc).join(' · ')}</div></div>${locked ? '' : `<button class="btn sec kl" data-act="direktWeg" data-id="${d.id}">Zurücknehmen</button><button class="trash" data-act="delDev" aria-label="Gerät löschen">${ICON.trash}</button>`}</div>
     <div class="erg">${['ok', 'note', 'fail'].map(k => `<button class="gr ${e.st === k ? PILLE[k][0] : ''}" ${dis} data-act="direkt" data-id="${d.id}" data-st="${k}">${ICON[PILLE[k][1]]}${PILLE[k][2]}</button>`).join('')}</div></div>`;
   if (e.st === 'ok') return `<div class="two">${kopf}<div class="card row"><span class="dot ok">${ICON.check}</span><b class="grow">Bestanden · ${fmtDT(e.at)}</b></div></div>`;
   const befund = `<div class="card stack"><h2>${fail ? 'Was ist los?' : 'Welcher Hinweis?'}</h2><div class="chips eng">${[...gr, 'Sonstiges'].map(x => `<button class="chip ${e.reason === x ? 'on' : ''}" ${dis} data-act="direktGrund" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div>
@@ -874,7 +920,7 @@ V.device = () => {
   const allOkLabel = nextPhotoStep === idx ? '' : nextPhotoStep > idx ? `Alles OK bis Schritt ${nextPhotoStep + 1} (${steps[nextPhotoStep].type === 'parts' ? 'Teile' : 'Foto'})` : 'Alles OK';
   const liste = steps.map((s, i) => {
     const a = d.ans[s.id] || {};
-    if (a.doneAt) return `<div class="st done"><span class="dot ${a.st === 'nok' ? 'bad' : 'ok'}">${a.st === 'nok' ? '!' : ICON.check}</span><div class="main"><div>${i + 1} · ${esc(s.q)}</div><div class="small muted">${fmtT(a.doneAt)} · ${esc(stepSummary(s, a))}${(a.photos || []).length ? ` · ${nOf(a.photos.length, 'Foto', 'Fotos')}` : ''}${a.noPhoto?.on ? ' · Foto nicht möglich' : ''}</div></div>${!locked && (c.wieder || i === lastDone) ? `<button class="btn ghost" data-act="undoStep" data-id="${s.id}">${c.wieder ? 'ändern' : 'zurück'}</button>` : ''}</div>`;
+    if (a.doneAt) return `<div class="st done"><span class="dot ${a.st === 'nok' ? 'bad' : 'ok'}">${a.st === 'nok' ? '!' : ICON.check}</span><div class="main"><div>${i + 1} · ${esc(s.q)}</div><div class="small muted">${fmtT(a.doneAt)} · ${esc(stepSummary(s, a))}${(a.photos || []).length ? ` · ${nOf(a.photos.length, 'Foto', 'Fotos')}` : ''}${a.noPhoto?.on ? ' · Foto nicht möglich' : ''}</div></div>${!locked && (c.wieder || i === lastDone) ? `<button class="btn sec kl" data-act="undoStep" data-id="${s.id}">${c.wieder ? 'Ändern' : 'Zurück'}</button>` : ''}</div>`;
     return `<div class="st ${i === idx ? 'now' : 'lock'}"><span class="dot ${i === idx ? 'now' : 'lock'}">${i === idx ? i + 1 : ICON.lock}</span><div class="main"><div>${i + 1} · ${esc(s.q)}</div></div></div>`;
   }).join('');
   let mitte = '', bar = '';
@@ -1057,7 +1103,7 @@ async function evModal(titel, e, nurZeit, loeschen) {
     ${nurZeit ? '' : `<label class="field">Zeit danach zählt als<select class="inp" name="kat"><option value="auto">Automatisch (passend zum Eintrag)</option>${[...Object.entries(KAT), ['', 'Zählt nicht']].map(([k, n]) => `<option value="${k}" ${e.kat === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
     <label class="field">Eigener Text (nur bei „Anderes“)<input class="inp" name="txt" value="${esc(e.txt)}" placeholder="z. B. Ankunft Werkstatt"></label>`}
     <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok" data-req="t">Übernehmen</button></div>
-    ${loeschen ? '<button class="btn ghost bad-l" data-m="del">Eintrag löschen</button>' : ''}`);
+    ${loeschen ? '<button class="btn sec bad-l" data-m="del">Eintrag löschen</button>' : ''}`);
   if (!r || r.action === 'del') return r && 'del';
   const a = r.a || e.a, t = r.t.slice(0, 5), out = a === 'alt' ? { a: e.a, n: evName(e), k: evWirkung(e), t } : evNeu(a, t);
   if (r.kat !== undefined && r.kat !== 'auto') out.kat = r.kat;
@@ -1086,28 +1132,35 @@ const ACT = {
   rtab(ds) { ui.rtab = ds.k; render(); },
   ceTab(ds) { ui.ce = ds.k; render(); },
   openKunde(ds) { ui.kunde = ds.k; go('kunde'); },
-  // Kunden gibt es nur über ihre Einsätze: Bearbeiten ändert alle Einsätze, Löschen löscht alle Einsätze des Kunden
+  async neuKunde() {
+    const r = await modal(`<h2>Neuer Kunde</h2>${kundeFelder({})}<div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok" data-req="kunde">Anlegen</button></div>`);
+    if (!r) return; const neu = kundeAus(r), key = [neu.kunde, neu.adr.ort, neu.land].join('|').toLowerCase();
+    if (kundenListe().some(k => k.key === key)) { ui.kunde = key; go('kunde'); toast('Diesen Kunden gibt es schon'); return; }
+    eigene.push(neu); saveEigene(); ui.kunde = kundenListe().find(k => k.eig.includes(neu)).key; ui.search = ''; go('kunde'); toast('Kunde angelegt');
+  },
+  // Bearbeiten ändert alle Einsätze, Löschen löscht alle Einsätze des Kunden
   async editKunde() {
     const k = curKunde(); if (!k) return; const a = k.adr || { str: '', plz: '', ort: '' }, n = k.list.length, fertig = k.list.filter(c => c.closed?.at).length;
-    const f = (id, label, v, attr = '') => `<label class="field">${label}<input class="inp" name="${id}" value="${esc(v || '')}" autocomplete="off" ${attr}></label>`;
-    const r = await modal(`<h2>Kunde bearbeiten</h2>${f('kunde', 'Firma', k.kunde)}${f('str', 'Straße und Hausnummer', a.str)}<div class="grid-ort">${f('plz', 'Postleitzahl', a.plz, 'inputmode="numeric"')}${f('ort', 'Stadt', a.ort)}${f('land', 'Land', k.land)}</div>
-      <div class="small muted">Gilt für ${nOf(n, 'Einsatz', 'alle ' + n + ' Einsätze')} dieses Kunden.</div>
-      <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok">Speichern</button></div>
-      <button class="btn ghost bad-l" data-m="del">Kunde löschen …</button>`);
+    const r = await modal(`<h2>Kunde bearbeiten</h2>${kundeFelder({ ...k, adr: a })}
+      ${n ? `<div class="small muted">Firma und Adresse gelten für ${nOf(n, 'Einsatz', 'alle ' + n + ' Einsätze')} dieses Kunden.</div>` : ''}
+      <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok" data-req="kunde">Speichern</button></div>
+      <button class="btn sec bad-l" data-m="del">Kunde löschen</button>`);
     if (!r) return;
     if (r.action === 'del') {
-      const ok = await modal(`<h2>Kunde löschen?</h2><div><b>${esc(k.kunde)}</b> · ${nOf(n, 'Einsatz', 'Einsätze')} mit allen Geräten und Fotos</div>
+      const ok = await modal(`<h2>Kunde löschen?</h2><div><b>${esc(k.kunde)}</b>${n ? ` · ${nOf(n, 'Einsatz', 'Einsätze')} mit allen Geräten und Fotos` : ''}</div>
         ${fertig ? '<div class="lockinfo warnbox">' + ICON.warn + `<span>Davon ${fertig === 1 ? 'ist <b>1 Einsatz abgeschlossen</b>' : 'sind <b>' + fertig + ' Einsätze abgeschlossen</b>'}. Berichte und Nachweise sind danach weg.</span></div>` : ''}<div class="small muted">Wird endgültig von diesem iPad gelöscht.</div>
         <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn bad" data-m="ok">Endgültig löschen</button></div>`);
       if (!ok) return;
       const ids = new Set(k.list.map(c => c.id));
       for (const p of await DB.all('photos')) if (ids.has(p.caseId)) await DB.del('photos', p.id);
       for (const id of ids) await DB.del('cases', id);
-      cases = cases.filter(c => !ids.has(c.id)); markDirty(); toast('Kunde gelöscht'); go('kunden'); return;
+      cases = cases.filter(c => !ids.has(c.id)); eigene = eigene.filter(e => !k.eig.includes(e)); saveEigene(); toast('Kunde gelöscht'); go('kunden'); return;
     }
-    const name = (r.kunde || '').trim(); if (!name) return toast('Firma darf nicht leer sein');
-    for (const c of k.list) { c.kunde = name; c.adr = { str: r.str.trim(), plz: r.plz.trim(), ort: r.ort.trim() }; delete c.adresse; c.land = r.land.trim(); await save(c, true); }
-    ui.kunde = name.toLowerCase(); toast('Gespeichert'); render();
+    const neu = kundeAus(r);
+    for (const c of k.list) { c.kunde = neu.kunde; c.adr = { ...neu.adr }; delete c.adresse; c.land = neu.land; await save(c, true); }
+    // Ansprechpartner merkt sich der Kunde, in den Einsätzen bleiben sie, wie sie waren
+    eigene = eigene.filter(e => !k.eig.includes(e)); eigene.push({ ...neu, id: k.eig[0]?.id || neu.id }); saveEigene();
+    ui.kunde = kundenListe().find(x => x.eig.includes(eigene.at(-1))).key; toast('Gespeichert'); render();
   },
   async pickTermin(ds, b) {
     const r = await kalender(ds.von, ds.bis); if (!r) return;
@@ -1117,7 +1170,13 @@ const ACT = {
   open(ds) { ui.caseId = ds.id; ui.search = ''; ui.filter = 'alle'; ui.selecting = false; ui.selected.clear(); ui.ctab = 'dev'; ui.rtab = 'bericht'; go('case'); },
   async delOld(ds) { if (!confirm('Testeinsatz aus Version 0.1 löschen?')) return; for (const p of await DB.all('photos')) if (p.caseId === ds.id) await DB.del('photos', p.id); await DB.del('cases', ds.id); cases = cases.filter(x => x.id !== ds.id); render(); },
   pickArt(ds) { document.querySelectorAll('#nc-art .chip').forEach(b => b.classList.toggle('on', b.dataset.k === ds.k)); },
-  newCase(ds) { const k = ds.id && kundenListe().find(k => k.list[0].id === ds.id); ui.prefill = k ? { kunde: k.kunde, land: k.land, adr: k.adr, kontakt: k.kontakt, resp: k.resp } : null; go('newcase'); },
+  // Ausgewählter Kunde gilt ganz: alle Felder kommen von ihm, auch leere
+  pickKunde(ds) {
+    const k = kundenListe().find(k => k.key === ds.k); if (!k) return; const set = (id, v) => { $('#nc-' + id).value = v || ''; };
+    set('kunde', k.kunde); ['str', 'plz', 'ort'].forEach(f => set(f, k.adr?.[f])); set('land', k.land);
+    KONTAKTE.forEach(([n]) => ['name', 'tel'].forEach(f => set(`${n}-${f}`, k[n]?.[f]))); $('#nc-kunde').blur(); kundenZu();
+  },
+  newCase(ds) { const k = ds.k && kundenListe().find(k => k.key === ds.k); ui.prefill = k ? { kunde: k.kunde, land: k.land, adr: k.adr, kontakt: k.kontakt, resp: k.resp } : null; go('newcase'); },
   async createCase() {
     const f = readForm(); if (parentFehlt(f)) return;
     const c = { v: 2, id: uid(), createdAt: Date.now(), ...f, checklist: clone({ ...CHECKLIST, logo: undefined }), times: {}, zustand: { vorher: {}, nachher: {} }, devices: [], ue: {}, closed: null, korrekturen: [], intervals: loadIntervals(f.kunde, f.art) };
@@ -1146,7 +1205,7 @@ const ACT = {
       if (MIT_FELDER.includes(ds.a)) {
         const r = await modal(`<h2>${esc(EV[ds.a][0])} · ${t} Uhr</h2><div class="small muted">Womit geht's los?</div>
           <div class="stack">${Object.entries(MIT).map(([k, [n]]) => `<button class="btn ${k === mitZuletzt(cur()) ? 'pri' : 'sec'}" data-m="${k}">${n}</button>`).join('')}</div>
-          <button class="btn ghost" data-m="cancel">Abbrechen</button>`);
+          <button class="btn sec" data-m="cancel">Abbrechen</button>`);
         if (!r) return; out = mitSetzen(out, r.action);
       }
       evPush(cur(), ds.d, out); saveReise(); render(); return;
@@ -1194,9 +1253,9 @@ const ACT = {
       <label class="field">Seriennummer (Pflicht)<input class="inp" ${GROSS} inputmode="numeric" name="sn" placeholder="z. B. SN-2168-0094 oder 7533/1845-0611"></label>
       <div class="chips ins">${['SN-', '-', '/'].map(x => `<button class="chip" type="button" data-ins="${x}" data-ziel="sn">${x}</button>`).join('')}</div>
       ${frei ? `<div class="field">Mit Parent-Case ${esc(c.parent)} verknüpfen?<div class="chips" id="nd-case"><button class="chip on" data-act="pickCase" data-k="parent">Ja, verknüpfen</button><button class="chip" data-act="pickCase" data-k="child">Nein</button></div></div>` : ''}
-      <label class="field" id="nd-child" ${frei ? 'hidden' : ''}>Child-Case (optional)<input class="inp" ${GROSS} name="child"></label>
+      <label class="field" id="nd-child" ${frei ? 'hidden' : ''}>Child-Case (optional)<input class="inp" ${CASFELD} name="child" value="${CAS}"></label>
       <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok" data-req="sn">Hinzufügen</button></div>`);
-    if (!r) return; const child = frei && $('#nd-case .on').dataset.k === 'parent' ? c.parent : gross(r.child);
+    if (!r) return; const child = frei && $('#nd-case .on').dataset.k === 'parent' ? c.parent : casNr(r.child);
     const sn = gross(r.sn);
     if (!SN_RE.test(sn) && !confirm(`„${sn}“ passt zu keinem bekannten Seriennummer-Format (SN-2042-0091 oder 13053/580-0211). Trotzdem übernehmen?`)) return;
     if (c.devices.some(d => gross(d.sn) === sn)) { toast('Seriennummer gibt es schon'); return; }
@@ -1220,7 +1279,7 @@ const ACT = {
     const r = await modal(`<h2>Linie bearbeiten</h2><label class="field">Name<input class="inp" name="name" value="${esc(alt)}" autocomplete="off"></label>
       <div class="small muted">Betrifft ${nOf(n, 'Gerät', 'Geräte')}. Gibt es den neuen Namen schon, werden die Linien zusammengelegt.</div>
       <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok" data-req="name">Speichern</button></div>
-      <button class="btn ghost bad-l" data-m="del">Linie löschen</button>`);
+      <button class="btn sec bad-l" data-m="del">Linie löschen</button>`);
     if (!r) return; const neu = r.action === 'del' ? '' : r.name.trim();
     c.devices.forEach(x => { if (x.linie === alt) x.linie = neu; });
     if (c.lastLinie === alt) c.lastLinie = neu || undefined;
@@ -1325,7 +1384,7 @@ const ACT = {
     // Wieder geöffnet und an einem anderen Tag fertig: das Datum im Bericht darf nicht stillschweigend wandern
     const tag = c.wieder?.tag, spaeter = tag && fmtD(tag) !== fmtD(Date.now());
     const r = await modal(spaeter ? `<h2>Welches Datum gilt im Bericht?</h2><div>Der Einsatz war am ${fmtD(tag)} schon abgeschlossen.</div>
-      <div class="stack"><button class="btn ok" data-m="alt">Nur korrigiert, es bleibt beim ${fmtD(tag)}</button><button class="btn sec" data-m="ok">Heute weitergearbeitet, Ende ist ${fmtD(Date.now())}</button><button class="btn ghost" data-m="cancel">Zurück</button></div>`
+      <div class="stack"><button class="btn ok" data-m="alt">Nur korrigiert, es bleibt beim ${fmtD(tag)}</button><button class="btn sec" data-m="ok">Heute weitergearbeitet, Ende ist ${fmtD(Date.now())}</button><button class="btn sec" data-m="cancel">Zurück</button></div>`
       : `<h2>Einsatz abschließen?</h2><div>Danach kannst du den Bericht verschicken.</div>
       <div class="grid2"><button class="btn sec" data-m="cancel">Zurück</button><button class="btn ok" data-m="ok">Abschließen</button></div>`);
     if (!r) return; const now = Date.now();
@@ -1364,7 +1423,7 @@ const ACT = {
     const kopf = `<b>${esc(c.kunde || c.parent || 'Kunde noch offen')}</b> · ${[ARTEN[c.art].name, fertig ? fmtD(c.closed.at) : c.von && terminTxt(c), c.parent].filter(Boolean).map(esc).join(' · ')}`;
     if (!fertig) return ACT.delCase(ds);
     const r = await modal(`<h2>Einsatz</h2><div>${kopf}</div>
-      <div class="stack"><button class="btn pri" data-m="arch">${c.archiv ? 'Zurück zu Erledigt' : 'Archivieren'}</button><button class="btn ghost bad-l" data-m="del">Löschen …</button></div>
+      <div class="stack"><button class="btn pri" data-m="arch">${c.archiv ? 'Zurück zu Erledigt' : 'Archivieren'}</button><button class="btn sec bad-l" data-m="del">Löschen</button></div>
       <button class="btn sec" data-m="cancel">Abbrechen</button>`);
     if (!r) return;
     if (r.action === 'arch') { if (c.archiv) delete c.archiv; else c.archiv = { at: Date.now() }; await save(c, true); render(); toast(c.archiv ? 'Ins Archiv verschoben' : 'Zurück unter Erledigt'); return; }
@@ -1438,7 +1497,7 @@ document.addEventListener('change', async e => {
   // Nach dem Tippen neu zeichnen, aber einen Tipp auf den nächsten Knopf vorher durchlassen
   if (/^(vorher|nachher|ce)\./.test(el.dataset.bind || '')) { const v = ui.view; setTimeout(() => { ui.keep = ''; if (ui.view === v && !document.activeElement?.matches('input,textarea')) render(); }, 250); return; }
   if (el.dataset.kunde !== undefined) {
-    const k = kundenListe().find(k => k.kunde.toLowerCase() === el.value.trim().toLowerCase()); if (!k) return; el.value = k.kunde;
+    const t = kundenListe().filter(k => k.kunde.trim().toLowerCase() === el.value.trim().toLowerCase()), k = t[0]; if (t.length !== 1) return; el.value = k.kunde;   // mehrere Orte: nur über die Liste
     const set = (id, v) => { const i = $('#nc-' + id); if (v && !i.value.trim()) i.value = v; };
     ['str', 'plz', 'ort'].forEach(f => set(f, k.adr?.[f])); set('land', k.land); KONTAKTE.forEach(([n]) => ['name', 'tel'].forEach(f => set(`${n}-${f}`, k[n]?.[f]))); return;
   }
@@ -1472,6 +1531,7 @@ document.addEventListener('change', async e => {
         ${li(p.ersetzt.length, `${nOf(p.ersetzt.length, 'Einsatz wird', 'Einsätze werden')} durch den neueren Stand ersetzt: ${p.ersetzt.map(c => esc(c.kunde || c.parent || 'ohne Namen')).join(', ')}`)}
         ${li(p.gleich.length, `${nOf(p.gleich.length, 'Einsatz ist', 'Einsätze sind')} schon auf demselben Stand`)}
         ${li(p.behalten.length, `${nOf(p.behalten.length, 'Einsatz bleibt', 'Einsätze bleiben')} wie auf dem Gerät (dort neuer)`)}
+        ${li(p.kunden.length, `${nOf(p.kunden.length, 'angelegter Kunde wird', 'angelegte Kunden werden')} übernommen`)}
         ${li(p.photos.length, `${nOf(p.photos.length, 'Foto wird', 'Fotos werden')} übernommen`)}</ul>
         <div class="small muted">Es wird nichts gelöscht.</div>
         <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok">Einspielen</button></div>`);
