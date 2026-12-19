@@ -305,3 +305,5 @@ textarea.inp{height:auto;min-height:84px;padding:11px 14px;resize:none}
 @media (orientation:landscape){.dir .chips>.um~.chip{margin-top:-6px}}
 /* Einstellungen: Update-Knopf ganz unten (quer steht er schon unten in der linken Spalte) */
 @media (orientation:portrait){.einst>.spalte{display:contents} .einst .zuletzt{order:9}}
+/* Übergabe: kompakt, damit auch zweimal „Nein“ auf eine Seite passt */
+.ue .card{padding-block:12px} .ue .stack{gap:8px} .ue .ph,.ue .slot{height:76px;min-height:0;aspect-ratio:auto}

@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.10.3';
+const APP_VERSION = '0.10.4';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -124,7 +124,10 @@ const mitFam = c => !!ARTEN[c.art].geraete;
 const KAL_STEPS = ['kal', 'zert', 'aufkleber'];
 const stepInArt = (art, s) => art === 'w' ? s.nur !== 'k' && !KAL_STEPS.includes(s.id) : art === 'k' ? s.nur !== 'w' && s.type !== 'parts' : true;
 // [Text im Bericht, Beschriftung]
-const PROD_REASONS = [['Keine Produktion während des Einsatzes', 'Keine Produktion'], ['Produktionsmaterial fehlte', 'Material fehlte'], ['Anlage war nicht hochgefahren', 'Anlage war aus'], ['Kunde wollte nicht warten', 'Kunde wollte nicht warten'], ['Sonstiges', 'Sonstiges']];
+const FUNK_REASONS = [['Anlage war nicht hochgefahren', 'Anlage war aus'], ['Linie war in Produktion und konnte nicht unterbrochen werden', 'Linie lief'], ['Gerät ist defekt', 'Gerät defekt'], ['Kunde wollte nicht warten', 'Kunde wollte nicht warten'], ['Sonstiges', 'Anderes']];
+const funkArt = u => u.funkReason || (u.funkText ? 'Sonstiges' : '');   // früher gab es nur Freitext
+const funkTxt = u => funkArt(u) === 'Sonstiges' ? (u.funkText || '').trim() : funkArt(u);
+const PROD_REASONS = [['Keine Produktion während des Einsatzes', 'Keine Produktion'], ['Produktionsmaterial fehlte', 'Material fehlte'], ['Anlage war nicht hochgefahren', 'Anlage war aus'], ['Kunde wollte nicht warten', 'Kunde wollte nicht warten'], ['Sonstiges', 'Anderes']];
 // Ersatz für den Produktionstest. Prüfstifte und Kalibrierung gibt es nur bei Einsätzen mit Kalibrierung
 const KEIN_ERSATZ = 'Kein Ersatztest möglich';
 const mitKal = c => c.art === 'wk' || c.art === 'k';
@@ -414,11 +417,11 @@ const uebAn = c => !!c.ue?.doneAt && c.ueAn !== false && (!!c.closed?.at || !ueM
 function ueMissing(u) {
   const m = [];
   if (!u.funk) m.push('Funktionstest: Ja oder Nein');
-  if (u.funk === 'nein' && !(u.funkText || '').trim()) m.push('Grund, warum kein Funktionstest');
+  if (u.funk === 'nein' && !funkTxt(u)) m.push(funkArt(u) ? 'Beschreiben, warum kein Funktionstest' : 'Grund wählen, warum kein Funktionstest');
   if (!u.prod) m.push('Produktionsbedingungen: Ja oder Nein');
   if (u.prod === 'nein') {
     if (!u.prodReason) m.push('Grund wählen, warum kein Produktionstest');
-    else if (u.prodReason === 'Sonstiges' && !(u.prodText || '').trim()) m.push('„Sonstiges“ beschreiben');
+    else if (u.prodReason === 'Sonstiges' && !(u.prodText || '').trim()) m.push('Beschreiben, warum kein Produktionstest');
     if (u.funk !== 'nein' && !ersatzTxt(u)) m.push(ersatzArt(u) ? 'Beschreiben, wie ersatzweise geprüft wurde' : 'Wählen, wie ersatzweise geprüft wurde');
   }
   if (!(u.photos || []).length) {
@@ -431,7 +434,7 @@ function ueSentence(c) {
   const u = c.ue || {}; if (c.closed?.at && u.sentence) return u.sentence;
   const p = [];
   if (u.funk === 'ja') p.push('Ein Funktionstest wurde durchgeführt.');
-  if (u.funk === 'nein') p.push(`Ein Funktionstest war nicht möglich: ${u.funkText || '…'}.`);
+  if (u.funk === 'nein') p.push(`Ein Funktionstest war nicht möglich (Grund: ${funkTxt(u) || '…'}).`);
   if (u.prod === 'ja') p.push('Die Geräte wurden unter realen Produktionsbedingungen getestet.');
   if (u.prod === 'nein') { const g = u.prodReason === 'Sonstiges' ? (u.prodText || '…') : (u.prodReason || '…'); p.push(`Ein Test unter realen Produktionsbedingungen war nicht möglich (Grund: ${g}).`);
     const e = ersatzTxt(u); if (e === KEIN_ERSATZ) p.push('Auch ein Ersatztest war nicht möglich.'); else if (e || u.funk !== 'nein') p.push(`Ersatzweise: ${e || '…'}.`); }
@@ -819,7 +822,8 @@ V.ue = () => {
   const chips = (list, on, attr) => `<div class="chips">${list.map(([k, n]) => `<button class="chip ${k === on ? 'on' : ''}" ${locked ? 'disabled' : ''} ${attr} data-v="${esc(k)}">${esc(n)}</button>`).join('')}</div>`;
   const frage = (t, f, val, mehr, cls = '') => `<div class="card stack ${cls}"><h2>${t}</h2>${yn(f, val)}${mehr}</div>`;
   return topbar('Übergabe', 'sign') + `<main class="wrap ue"><div class="two">
-    <div class="spalte">${frage('Funktionstest durchgeführt?', 'funk', u.funk, u.funk === 'nein' ? `<label class="field">Warum nicht? (Pflicht)<input class="inp" data-bind="ue.funkText" value="${esc(u.funkText)}" ${locked ? 'disabled' : ''}></label>` : '')}
+    <div class="spalte">${frage('Funktionstest durchgeführt?', 'funk', u.funk, u.funk === 'nein' ? `<div class="field">Warum nicht? (Pflicht)${chips(FUNK_REASONS, funkArt(u), 'data-act="ue" data-f="funkReason"')}</div>
+      ${funkArt(u) === 'Sonstiges' ? `<label class="field">Beschreibung<input class="inp" data-bind="ue.funkText" value="${esc(u.funkText)}" ${locked ? 'disabled' : ''}></label>` : ''}` : '', u.funk === 'nein' ? 'late-o' : '')}
     ${frage('Unter realen Produktionsbedingungen getestet?', 'prod', u.prod, u.prod === 'nein' ? `<div class="field">Warum nicht? (Pflicht)${chips(PROD_REASONS, u.prodReason, 'data-act="ue" data-f="prodReason"')}</div>
       ${u.prodReason === 'Sonstiges' ? `<label class="field">Beschreibung<input class="inp" data-bind="ue.prodText" value="${esc(u.prodText)}" ${locked ? 'disabled' : ''}></label>` : ''}
       ${u.funk === 'nein' ? '' : `<div class="field">Wie stattdessen geprüft? (Pflicht)${chips(ersatzListe(c), ersatzArt(u), 'data-act="ue" data-f="ersatzArt"')}</div>
@@ -1557,7 +1561,7 @@ async function renderPdf(c, pageRef) {
   const infoCols = [
     ['KUNDE', [[c.kunde || '–', true], ...addrLines(c).map(l => [l]), [c.land], ...(c.ap ? [['Ansprechpartner: ' + c.ap]] : KONTAKTE.filter(([k]) => c[k]?.name).map(([k, l]) => [`${l}: ${c[k].name}`]))]],
     ['EINSATZ', [[ARTEN[c.art].name], [dateStr], [c.times.ende ? `Ankunft ${fmtT(tv(c.times.ankunft))} · Ende ${fmtT(tv(c.times.ende))}` : ''], ['Techniker: ' + (settings.name || '–')], ...(ueAn ? [] : [[zustandSatz]])]],
-    ...(!ueAn ? [] : [['ÜBERGABE', [[u.funk === 'ja' ? 'Funktionstest durchgeführt' : 'Kein Funktionstest: ' + (u.funkText || '')], [u.prod === 'ja' ? 'Test unter Produktionsbedingungen: Ja' : 'Test unter Produktionsbedingungen: Nein'], ...(u.prod === 'nein' ? [['Grund: ' + (u.prodReason === 'Sonstiges' ? u.prodText : u.prodReason)], [ersatzTxt(u) === KEIN_ERSATZ ? KEIN_ERSATZ : ersatzTxt(u) && 'Ersatzweise: ' + ersatzTxt(u)]] : []), [zustandSatz]]]])];
+    ...(!ueAn ? [] : [['ÜBERGABE', [[u.funk === 'ja' ? 'Funktionstest durchgeführt' : 'Kein Funktionstest: ' + funkTxt(u)], [u.prod === 'ja' ? 'Test unter Produktionsbedingungen: Ja' : 'Test unter Produktionsbedingungen: Nein'], ...(u.prod === 'nein' ? [['Grund: ' + (u.prodReason === 'Sonstiges' ? u.prodText : u.prodReason)], [ersatzTxt(u) === KEIN_ERSATZ ? KEIN_ERSATZ : ersatzTxt(u) && 'Ersatzweise: ' + ersatzTxt(u)]] : []), [zustandSatz]]]])];
   const infoLines = infoCols.map(([, ls]) => ls.filter(l => l[0]).flatMap(([t, b]) => wrap(t, b ? FB : F, b ? 10.5 : 8.5, colW).map(w => [w, b])));
   const ih = 30 + Math.max(...infoLines.map(l => l.length)) * 12.5;
   R(M, y - ih, CW, ih, C.s);
