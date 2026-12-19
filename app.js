@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.13.0';
+const APP_VERSION = '0.14.0';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -368,16 +368,37 @@ function tagPunkte(c, day) {
 }
 // Zeitart, die über Mitternacht in den nächsten Tag weiterläuft ('' = keine)
 function tagKat(c, day) { const t = c.reise?.tage?.[day]; return t?.ueber ? tagPunkte(c, day).pop()?.kat || '' : ''; }
+/* Fehlt eine Buchung? Aus der Reihenfolge der Einträge, nicht aus der Uhrzeit. Die Zeit davor ist dann unklar und zählt nicht mit,
+   bis die Buchung nachgetragen ist oder Sven „Passt so“ antippt (e.ok). Ergebnis: [{ a: fehlendes Feld, n, x: Punkt danach, v: Punkt davor }] */
+const ANKUNFT = ['anKunde', 'anHotel', 'anFlug', 'landung', 'anFirma', 'anZuhause'], START = ['startHotel', 'startZuhause', 'startFirma', 'startFahrt'];
+const ZIEL = { startHotel: 'anHotel', startZuhause: 'anZuhause', startFirma: 'anFirma' }, ABFAHRT = { anHotel: 'startHotel', anZuhause: 'startZuhause', anFirma: 'startFirma' };
+function tagFehlt(c, day, p) {
+  const out = []; let bei = !p[0]?.e && p[0]?.kat === 'arbeit';   // gerade beim Kunden (auch über Mitternacht)
+  p.forEach((x, i) => {
+    const v = p[i - 1], a = x.e?.a, pause = v?.e && evWirkung(v.e) === 'pause'; let f = '';
+    if (a === 'endeKunde') f = bei || v?.kat === 'arbeit' ? '' : 'anKunde';
+    else if (bei && v?.kat === 'arbeit' && (START.includes(a) || ANKUNFT.includes(a))) f = 'endeKunde';
+    else if (ZIEL[a] && v?.kat) f = ZIEL[a];
+    else if (v?.e?.a === 'anFlug' && v.kat && ANKUNFT.includes(a) && a !== 'landung') f = 'landung';
+    else if (ANKUNFT.includes(a) && !v?.kat && !pause) f = 'start';
+    if (a === 'anKunde') bei = true; else if (a === 'endeKunde' || START.includes(a) || ANKUNFT.includes(a)) bei = false;
+    if (!f || x.e.ok) return;
+    if (f === 'start') { const vor = v?.e?.a || [...(c.reise.tage[reiseTage(c).filter(d => d < day).at(-1)]?.e || [])].sort((m, n) => m.t < n.t ? -1 : 1).at(-1)?.a; out.push({ a: ABFAHRT[vor] || 'startZuhause', n: 'Start', x, v }); }
+    else out.push({ a: f, n: EV[f][0], x, v });
+  });
+  return out;
+}
 function tagCalc(c, day) {
-  const p = tagPunkte(c, day), sum = { fahrt: 0, reise: 0, arbeit: 0 }, last = p[p.length - 1];
-  p.forEach((x, i) => { x.bis = p[i + 1]?.t || (x.kat && c.reise.tage[day]?.ueber ? '24:00' : null); x.min = x.bis ? minOf(x.bis) - minOf(x.t) : 0; if (x.kat && x.bis) sum[x.kat] += x.min; });
-  return { p, sum, offen: last?.kat && !last.bis ? last.kat : '' };
+  const p = tagPunkte(c, day), sum = { fahrt: 0, reise: 0, arbeit: 0 }, last = p[p.length - 1], fehlt = tagFehlt(c, day, p);
+  fehlt.forEach(f => { if (f.v?.kat) f.v.unklar = f.n; });
+  p.forEach((x, i) => { x.bis = p[i + 1]?.t || (x.kat && c.reise.tage[day]?.ueber ? '24:00' : null); x.min = x.bis ? minOf(x.bis) - minOf(x.t) : 0; if (x.kat && x.bis && !x.unklar) sum[x.kat] += x.min; });
+  return { p, sum, fehlt, offen: last?.kat && !last.bis ? last.kat : '' };
 }
 /* Zeitbalken (Wunsch eines Kollegen): grau = nicht gebucht. Abschnitte eines Tages in Minuten; heute läuft der letzte bis jetzt,
    an früheren Tagen ohne Ende bleibt er offen (ende: true) */
 function tagSegs(c, day) {
   const r = tagCalc(c, day), l = r.p.at(-1), d = new Date(), jetzt = d.getHours() * 60 + d.getMinutes();
-  const out = r.p.filter(x => x.bis && x.min > 0).map(x => ({ von: minOf(x.t), bis: minOf(x.bis), k: x.kat || (x.e && evWirkung(x.e) === 'pause' ? 'pause' : 'luecke') }));
+  const out = r.p.filter(x => x.bis && x.min > 0).map(x => ({ von: minOf(x.t), bis: minOf(x.bis), k: x.unklar ? 'unklar' : x.kat || (x.e && evWirkung(x.e) === 'pause' ? 'pause' : 'luecke') }));
   if (r.offen && day === today() && jetzt > minOf(l.t)) out.push({ von: minOf(l.t), bis: jetzt, k: r.offen, lauf: true });
   else if (r.offen && day < today()) out.push({ von: minOf(l.t), bis: null, k: 'ende' });
   return out;
@@ -389,14 +410,14 @@ const aktiv = day => cases.filter(c => c.v === 2 && hasReise(c)).reduce((x, c) =
 const zuLang = day => aktiv(day) > AKTIV_MAX;
 const hm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 const balken = (segs, a, b, zahlen) => `<div class="zb ${zahlen ? 'gross' : ''}">${segs.map(s => { const bis = s.bis ?? b, w = (bis - s.von) / (b - a) * 100;
-  return w > 0 ? `<i class="${s.k} ${s.lauf ? 'lauf' : ''}" style="left:${(s.von - a) / (b - a) * 100}%;width:${w}%">${s.k === 'ende' ? (w > 14 ? 'kein Ende' : '') : zahlen && w >= 11 ? std(bis - s.von) : ''}</i>` : ''; }).join('')}</div>`;
+  return w > 0 ? `<i class="${s.k} ${s.lauf ? 'lauf' : ''}" style="left:${(s.von - a) / (b - a) * 100}%;width:${w}%">${s.k === 'ende' ? (w > 14 ? 'kein Ende' : '') : s.k === 'unklar' ? (w > 5 ? '?' : '') : zahlen && w >= 11 ? std(bis - s.von) : ''}</i>` : ''; }).join('')}</div>`;
 // Balken in der Tageskarte: vom ersten bis zum letzten Eintrag, Uhrzeiten darunter (Lücken zuerst, was zu eng wäre entfällt)
 function tagBalken(c, day) {
   const segs = tagSegs(c, day).filter(s => s.bis); if (!segs.length) return '';
-  const a = segs[0].von, b = segs.at(-1).bis, pos = m => (m - a) / (b - a) * 100, lueck = segs.filter(s => s.k === 'luecke'), marken = [a, b];
-  [...lueck.flatMap(s => [s.von, s.bis]), ...segs.map(s => s.bis)].forEach(m => { if (marken.every(x => Math.abs(pos(x) - pos(m)) >= 12)) marken.push(m); });
+  const a = segs[0].von, b = segs.at(-1).bis, pos = m => (m - a) / (b - a) * 100, lueck = segs.filter(s => s.k === 'luecke'), fehlt = tagCalc(c, day).fehlt, marken = [a, b];
+  [...[...lueck, ...segs.filter(s => s.k === 'unklar')].flatMap(s => [s.von, s.bis]), ...segs.map(s => s.bis)].forEach(m => { if (marken.every(x => Math.abs(pos(x) - pos(m)) >= 12)) marken.push(m); });
   return `<div class="zb-tag">${balken(segs, a, b, true)}<div class="zax">${marken.map(m => `<em class="${m === a ? 'li' : m === b ? 're' : ''}" style="left:${pos(m)}%">${hm(m)}</em>`).join('')}</div></div>
-    ${lueck.length ? `<div class="zluecke">${lueck.map(s => `${hm(s.von)} bis ${hm(s.bis)} nicht gebucht (${std(s.bis - s.von)})`).join('<br>')}</div>` : ''}`;
+    ${(l => l.length ? `<div class="zluecke">${l.map(s => `${hm(s.von)} bis ${hm(s.bis)} nicht gebucht (${std(s.bis - s.von)})`).join('<br>')}</div>` : '')(lueck.filter(s => !fehlt.some(f => f.n === 'Start' && minOf(f.x.t) === s.bis)))}`;
 }
 // Überblick über die Reise: eine Zeile pro Tag, alle auf derselben Uhrzeit-Achse. Antippen springt zum Tag
 function zeitUeberblick(c) {
@@ -407,11 +428,12 @@ function zeitUeberblick(c) {
   if (!z.length) return '';
   const a = Math.floor(Math.min(...z) / 120) * 120, b = Math.ceil(Math.max(...z) / 120) * 120, schritt = b - a > 960 ? 240 : 120, achse = [];
   for (let m = a; m <= b; m += schritt) achse.push(m);
-  const da = new Set(S.flatMap(([, s]) => s.map(x => x.k))), LEG = { fahrt: 'Fahrzeugführer', reise: 'Reisezeit', arbeit: 'Arbeitszeit extern', pause: 'Pause', luecke: 'Nicht gebucht' };
+  const da = new Set(S.flatMap(([, s]) => s.map(x => x.k))), LEG = { fahrt: 'Fahrzeugführer', reise: 'Reisezeit', arbeit: 'Arbeitszeit extern', pause: 'Pause', luecke: 'Nicht gebucht', unklar: 'Buchung fehlt' };
+  if (alle.some(d => tagCalc(c, d).fehlt.length)) da.add('unklar');
   return `<div class="card stack zu"><h2>Überblick</h2><div class="zleg">${Object.entries(LEG).filter(([k]) => da.has(k)).map(([k, n]) => `<span><i class="${k}"></i>${n}</span>`).join('')}</div>
     <div><div class="zr"><b></b><div class="zax">${achse.map(m => `<em style="left:${(m - a) / (b - a) * 100}%">${m / 60}</em>`).join('')}</div><span></span></div>
     ${S.map(([d, s]) => { const frei = [0, 6].includes(dayOf(d).getDay()), sum = Object.values(tagCalc(c, d).sum).reduce((x, y) => x + y, 0);
-      return `<button class="zr" data-act="zuTag" data-tag="${d}"><b>${wtag(d)} ${dm(d)}</b>${tage.includes(d) ? balken(s, a, b) : `<div class="zb nix ${frei ? 'frei' : ''}">nichts gebucht</div>`}<span class="${zuLang(d) ? 'ueb' : ''}">${sum ? std(sum) : '–'}</span></button>`; }).join('')}</div>${alle.some(zuLang) ? '<div class="zleg"><span><i class="rot"></i>Über 10 Stunden aktiv</span></div>' : ''}</div>`;
+      return `<button class="zr" data-act="zuTag" data-tag="${d}"><b>${wtag(d)} ${dm(d)}</b>${tage.includes(d) ? balken(s, a, b) : `<div class="zb nix ${frei ? 'frei' : ''}">nichts gebucht</div>`}<span class="${zuLang(d) ? 'ueb' : tagCalc(c, d).fehlt.length ? 'wa' : ''}">${sum ? std(sum) : '–'}</span></button>`; }).join('')}</div>${alle.some(zuLang) ? '<div class="zleg"><span><i class="rot"></i>Über 10 Stunden aktiv</span></div>' : ''}</div>`;
 }
 // Was kommt als Nächstes? Standardfelder nach üblichem Ablauf, eigene Felder, sobald sie an der Zeitart etwas ändern
 function evNext(c, day) {
@@ -585,31 +607,28 @@ const fertigListe = (view, archiv) => {
 V.erledigt = () => fertigListe('erledigt', false);
 V.archiv = () => fertigListe('archiv', true);
 
-/* Monatskalender über alle Einsätze: pro Tag Stunden, Balken und Kunde, links die Wochensumme. ui.zMonat = 'JJJJ-MM' */
+/* Monatskalender: von wann bis wann jede Reise geht, auch geplante (keine Stunden, Wunsch von Sven). ui.zMonat = 'JJJJ-MM'.
+   Geplant: Termin. Gestartet: Termin und gebuchte Tage zusammen. Erledigt: nur die gebuchten Tage (ohne Buchungen der Termin) */
+function reiseSpanne(c) {
+  const t = reiseTage(c), T = c.von || c.woche ? [c.von || c.woche, terminEnde(c)] : [], x = (phase(c) === 'done' && t.length ? t : [...t, ...T]).sort();
+  return x.length ? { c, von: x[0], bis: x.at(-1) } : null;
+}
 function zeitMonat() {
-  const mon = ui.zMonat || today().slice(0, 7), eins = mon + '-01', T = new Map(), fehlt = new Map();
-  cases.filter(c => c.v === 2 && hasReise(c)).forEach(c => { const t = reiseTage(c);
-    t.forEach(d => { if (d.startsWith(mon) || d >= monday(eins)) T.set(d, [...(T.get(d) || []), c]); });
-    // Werktage mitten in einer Reise ohne Einträge; liegen die Einträge weiter als 4 Tage auseinander, war er zwischendurch zu Hause
-    t.slice(1).forEach((d, i) => { if (t[i] >= addDays(d, -5)) for (let x = addDays(t[i], 1); x < d; x = addDays(x, 1)) if (![0, 6].includes(dayOf(x).getDay())) fehlt.set(x, c); }); });
-  const sum = { fahrt: 0, reise: 0, arbeit: 0 }; let wochen = '', rot = false;
+  const mon = ui.zMonat || today().slice(0, 7), eins = mon + '-01', ART = { plan: 'Geplant', run: 'In Arbeit', done: 'Erledigt' };
+  const R = cases.filter(c => c.v === 2).map(reiseSpanne).filter(Boolean).sort((a, b) => a.von < b.von ? -1 : a.von > b.von ? 1 : a.bis > b.bis ? -1 : 1);
+  let wochen = '';
   for (let w = monday(eins); w.slice(0, 7) <= mon; w = addDays(w, 7)) {
-    let woche = 0, zellen = '';
-    for (let i = 0; i < 7; i++) {
-      const d = addDays(w, i), cs = T.get(d) || [], im = d.startsWith(mon), min = cs.reduce((x, c) => x + Object.entries(tagCalc(c, d).sum).reduce((y, [k, v]) => { if (im) sum[k] += v; return y + v; }, 0), 0); woche += min;
-      const nr = `<b class="${d === today() ? 'heute' : ''}">${+d.slice(8)}</b>`, cls = im ? '' : 'fremd';
-      if (!cs.length) { zellen += fehlt.has(d) && !T.has(d) ? `<button class="mt fehlt ${cls}" data-act="zeitTag" data-tag="${d}" data-id="${fehlt.get(d).id}"><span class="mk">${nr}</span><small>fehlt</small></button>` : `<div class="mt ${cls}"><span class="mk">${nr}</span></div>`; continue; }
-      const segs = cs.flatMap(c => tagSegs(c, d)).sort((a, b) => a.von - b.von), offen = segs.some(s => s.k === 'ende');
-      const lang = zuLang(d); if (lang && im) rot = true;
-      zellen += `<button class="mt da ${offen ? 'fehlt' : ''} ${lang ? 'lang' : ''} ${cls}" data-act="zeitTag" data-tag="${d}" data-id="${cs.map(c => c.id).join(' ')}"><span class="mk">${nr}<span>${min ? std(min) : ''}</span></span>
-        ${segs.length ? balken(segs, segs[0].von, Math.max(...segs.map(s => s.bis ?? s.von + 120)), false) : '<div class="zb"></div>'}<small>${offen ? 'kein Ende' : esc(cs.map(c => c.kunde || c.parent || 'Einsatz').join(', '))}</small></button>`;
-    }
-    wochen += `<div class="mw"><b>KW ${kwOf(w).kw}</b><span>${woche ? std(woche) : ''}</span></div>${zellen}`;
+    const so = addDays(w, 6), zeilen = [], tagNr = d => Math.round((dayOf(d) - dayOf(w)) / 864e5);
+    const balken = R.filter(x => x.von <= so && x.bis >= w).map(x => {
+      const a = Math.max(0, tagNr(x.von)), b = Math.min(6, tagNr(x.bis)); let z = zeilen.findIndex(e => e < a); if (z < 0) z = zeilen.length; zeilen[z] = b;
+      return `<button class="rb ${phase(x.c)} ${x.von < w ? 'vor' : ''} ${x.bis > so ? 'nach' : ''}" style="grid-column:${a + 2}/${b + 3};grid-row:${z + 2}" data-act="openZeiten" data-id="${x.c.id}"><b>${esc(x.c.kunde || x.c.parent || 'Einsatz')}</b><small>${x.von === x.bis ? dm(x.von) : `${dm(x.von)} – ${dm(x.bis)}`}</small></button>`;
+    }).join('');
+    const tage = Array.from({ length: 7 }, (_, i) => { const d = addDays(w, i); return `<div class="mt ${d.startsWith(mon) ? '' : 'fremd'}" style="grid-column:${i + 2}"><span class="${d === today() ? 'heute' : ''}">${+d.slice(8)}</span></div>`; }).join('');
+    wochen += `<div class="mo" style="--z:${Math.max(1, zeilen.length)}"><b class="mw">KW ${kwOf(w).kw}</b>${tage}${balken}</div>`;
   }
-  const ges = sum.fahrt + sum.reise + sum.arbeit, LEG = { fahrt: 'Fahrzeugführer', reise: 'Reisezeit', arbeit: 'Arbeitszeit extern' };
   return `<div class="card stack monat"><div class="row"><button class="btn sec" data-act="zMonat" data-n="-1" aria-label="Voriger Monat">‹</button><h2 class="grow mitte-t">${dayOf(eins).toLocaleDateString('de-DE', { month: 'long', year: 'numeric' })}</h2><button class="btn sec" data-act="zMonat" data-n="1" aria-label="Nächster Monat">›</button></div>
-    <div class="zleg">${Object.entries(LEG).map(([k, n]) => `<span><i class="${k}"></i>${n} <b>${std(sum[k])}</b></span>`).join('')}<span>Gesamt <b>${std(ges)}</b></span>${rot ? '<span><i class="rot"></i>Über 10 Stunden aktiv</span>' : ''}</div>
-    <div class="mg">${['', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map(t => `<i>${t}</i>`).join('')}${wochen}</div></div>`;
+    <div class="zleg">${Object.entries(ART).map(([k, n]) => `<span><i class="rb ${k}"></i>${n}</span>`).join('')}</div>
+    <div class="mk">${['', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map(t => `<i>${t}</i>`).join('')}</div>${wochen}</div>`;
 }
 V.zeiten = () => {
   const rang = { run: 0, plan: 1, done: 2 };
@@ -627,7 +646,8 @@ V.reise = () => {
     return `<div class="card stack" data-karte="${d}"><h2>${d === heute ? 'Heute · ' : ''}${wtag(d)} ${dm(d)}</h2>
       ${Object.keys(KAT).some(k => r.sum[k]) ? `<div class="zsum">${Object.entries(KAT).filter(([k]) => r.sum[k]).map(([k, n]) => `<span>${n} <b>${std(r.sum[k])}</b></span>`).join('')}</div>` : ''}
       ${zuLang(d) ? `<div class="zlang">Über 10 Stunden: ${std(aktiv(d))} aktive Arbeitszeit<small>Arbeitszeit extern und Fahrzeugführer</small></div>` : ''}${tagBalken(c, d)}
-      ${r.p.length ? `<div class="zt">${r.p.map(x => { const dauer = x.bis ? `<span class="zt-s ${x.kat || 'null'}">${x.kat ? `${KAT[x.kat]} <b>${std(x.min)}</b>` : 'zählt nicht'}</span>` : '';
+      ${r.fehlt.map(f => `<div class="zfehlt"><span class="grow"><b>${f.n} fehlt</b><small>${f.v?.e ? `zwischen ${f.v.t} ${esc(f.v.n)} und ${f.x.t} ${esc(f.x.n)}` : `vor ${f.x.t} ${esc(f.x.n)}`}${f.v?.unklar ? `. ${std(f.v.min)} Std. zählen noch nicht.` : ''}</small></span><button class="btn ghost" data-act="evPasst" data-d="${d}" data-id="${esc(f.x.e.id)}">Passt so</button><button class="btn pri" data-act="evAdd" data-nach="1" data-d="${d}" data-a="${f.a}">Nachtragen</button></div>`).join('')}
+      ${r.p.length ? `<div class="zt">${r.p.map(x => { const dauer = x.bis ? `<span class="zt-s ${x.unklar ? 'unklar' : x.kat || 'null'}">${x.unklar ? `${x.unklar} fehlt` : x.kat ? `${KAT[x.kat]} <b>${std(x.min)}</b>` : 'zählt nicht'}</span>` : '';
         return x.e ? `<button class="zt-e" data-act="evEdit" data-d="${d}" data-id="${esc(x.e.id)}"><b>${x.t}</b><span class="grow">${esc(x.n)}${MIT[x.e.mit] ? ` · ${MIT[x.e.mit][0]}` : ''}</span>${dauer}<span class="pfeil">›</span></button>` : `<div class="zt-e"><b>${x.t}</b><span class="grow">Weiter vom Vortag</span>${dauer}</div>`; }).join('')}${ueber && letzte.kat ? `<div class="zt-e"><b>24:00</b><span class="grow">Geht am nächsten Tag weiter</span><button class="btn ghost" data-act="ueber" data-d="${d}">aufheben</button></div>` : ''}</div>` : ''}
       ${r.offen && d !== heute ? `<div class="lockinfo warnbox">${ICON.warn}<span class="grow">Der Tag hat noch kein Ende. Die Zeit nach ${letzte.t} zählt noch nicht.</span></div>` : ''}
       ${ueber ? '' : !vorschlag && ui.zAuf !== d ? `<div class="chips"><button class="chip" data-act="zAuf" data-d="${d}">+ Eintrag nachtragen</button></div>` : `<div class="field">${!vorschlag ? 'Eintrag nachtragen' : r.p.length ? 'Als Nächstes' : 'Womit geht der Tag los?'}<div class="chips voll-chips">${FELD_REIHEN.flat().map(id => chip(id, esc(EV[id][0]), vorschlag && next[0]?.id === id)).join('')}${chip('', 'Anderes …')}${r.offen ? `<button class="chip" data-act="ueber" data-d="${d}">Über Mitternacht</button>` : ''}</div></div>`}</div>`;
@@ -1118,16 +1138,10 @@ const ACT = {
     await save(c, true); go('case'); toast('Gespeichert');
   },
   zMonat(ds) { const d = dayOf((ui.zMonat || today().slice(0, 7)) + '-01'); d.setMonth(d.getMonth() + +ds.n); ui.zMonat = iso(d).slice(0, 7); render(); },
-  // Tag im Monatskalender: zum Tag im Einsatz; bei zwei Einsätzen am selben Tag erst fragen
-  async zeitTag(ds) {
-    const ids = ds.id.split(' '); let id = ids[0];
-    if (ids.length > 1) { const r = await modal(`<h2>${wtag(ds.tag)} ${dm(ds.tag)}</h2><div class="stack">${ids.map(i => { const c = cases.find(c => c.id === i); return `<button class="btn sec" data-m="${i}">${esc(c.kunde || c.parent || 'Einsatz')}</button>`; }).join('')}<button class="btn ghost" data-m="cancel">Abbrechen</button></div>`); if (!r) return; id = r.action; }
-    ui.caseId = id; go('reise'); ACT.zuTag({ tag: ds.tag });
-  },
   openZeiten(ds) { ui.caseId = ds.id; go('reise'); },
   async evAdd(ds) {
     // Heute: ein Tipp stempelt sofort. Andere Tage und „Anderes“: Uhrzeit abfragen.
-    if (ds.a && ds.d === today()) {
+    if (ds.a && ds.d === today() && !ds.nach) {
       const t = fmtT(Date.now()); let out = evNeu(ds.a, t);
       if (MIT_FELDER.includes(ds.a)) {
         const r = await modal(`<h2>${esc(EV[ds.a][0])} · ${t} Uhr</h2><div class="small muted">Womit geht's los?</div>
@@ -1137,9 +1151,11 @@ const ACT = {
       }
       evPush(cur(), ds.d, out); saveReise(); render(); return;
     }
-    const r = await evModal(`${ds.a ? esc(feldOf(ds.a).n) : 'Eintrag'} · ${wtag(ds.d)} ${dm(ds.d)}`, { a: ds.a || 'frei', t: ds.d === today() ? fmtT(Date.now()) : '' }, !!ds.a);
+    const r = await evModal(`${ds.a ? esc(feldOf(ds.a).n) : 'Eintrag'} · ${wtag(ds.d)} ${dm(ds.d)}`, { a: ds.a || 'frei', t: ds.d === today() && !ds.nach ? fmtT(Date.now()) : '' }, !!ds.a);
     if (r) { evPush(cur(), ds.d, r); saveReise(); render(); }
   },
+  // Hinweis „… fehlt“ ist unbegründet: an dieser Stelle nicht mehr fragen
+  evPasst(ds) { const e = cur().reise.tage[ds.d]?.e.find(x => x.id === ds.id); if (e) { e.ok = true; saveReise(); render(); } },
   // Fertige frühere Tage bleiben kurz; erst beim Nachtragen klappen alle Felder auf
   zAuf(ds) { ui.zAuf = ds.d; render(); },
   updateSuchen() { updateSuchen(); },
@@ -1611,14 +1627,12 @@ async function renderPdf(c, pageRef) {
   const sectionTitle = (t) => { T(t, M, y - 13, { b: true, s: 13 }); y -= 24; };
 
   const k = counts(c);
-  // Reihenfolge im Bericht: Gerätetyp, dann Seriennummer (bei Linien innerhalb der Linie)
+  // Reihenfolge im Bericht: immer Gerätetyp, dann Seriennummer. Die Linie ist freiwillig: nur eine Angabe am Gerät, gruppiert wird nie danach (Sven, 19.12.2026)
   const famPos = d => { const i = (c.checklist.families || []).findIndex(f => f.id === d.fam); return i < 0 ? 999 : i; };
   const nat = (a, b) => (a || '').localeCompare(b || '', 'de', { numeric: true });
   const devs = [...c.devices].sort((a, b) => famPos(a) - famPos(b) || nat(a.typ, b.typ) || nat(a.sn, b.sn));
-  const groupKey = d => d.linie || (mitFam(c) ? famObj(c, d.fam)?.name : 'Geräte') || 'Geräte';
   const hasLines = devs.some(d => d.linie);
-  const groups = []; devs.forEach(d => { const g = hasLines ? (d.linie || 'Ohne Linie') : groupKey(d); let e = groups.find(x => x.name === g); if (!e) groups.push(e = { name: g, devs: [] }); e.devs.push(d); });
-  groups.sort((a, b) => (a.name === 'Ohne Linie') - (b.name === 'Ohne Linie') || (hasLines ? a.name.localeCompare(b.name, 'de', { numeric: true }) : 0));
+  const groups = []; devs.forEach(d => { const g = (mitFam(c) && famObj(c, d.fam)?.name) || 'Geräte'; let e = groups.find(x => x.name === g); if (!e) groups.push(e = { name: g, devs: [] }); e.devs.push(d); });
   const ordered = groups.flatMap(g => g.devs); const num = new Map(ordered.map((d, i) => [d.id, String(i + 1).padStart(2, '0')]));
   const pRef = d => pageRef?.[d.id] ? `S. ${pageRef[d.id]}` : '';
   const SUB1 = ARTEN[c.art].bericht;
@@ -1644,8 +1658,8 @@ async function renderPdf(c, pageRef) {
   R(M, y - ih, CW, ih, C.s);
   infoCols.forEach(([h], i) => { const x = M + 12 + i * (colW + 4); T(h, x, y - 17, { b: true, s: 7, c: C.g }); infoLines[i].forEach(([t, b], j) => T(t, x, y - 31 - j * 12.5, { b, s: b ? 10.5 : 8.5 })); });
   y -= ih + 20;
-  // Anlage nach Linien: eine Zeile pro Linie, Auffälliges direkt sichtbar
-  sectionTitle(hasLines ? 'Ihre Anlage nach Linien' : 'Ihre Geräte');
+  // Eine Zeile pro Gerätetyp, Auffälliges direkt sichtbar
+  sectionTitle('Ihre Geräte');
   for (const g of groups) {
     const cnt = { ok: 0, note: 0, fail: 0 }; g.devs.forEach(d => cnt[devStatus(c, d)]++);
     const probs = g.devs.filter(d => devStatus(c, d) !== 'ok');
@@ -1676,7 +1690,7 @@ async function renderPdf(c, pageRef) {
   for (const d of todo) {
     const st = devStatus(c, d); const lines = wrap(devFinding(c, d), F, 8.5, CW - 70); const h = 24 + lines.length * 11;
     ensure(h, SUB1); icon(st, M, y - 12, 10);
-    let x = M + 18; x += T(d.typ, x, y - 10, { b: true, s: 9 }); T(` · ${snTxt(d)}${d.linie ? ' · ' + d.linie : ''}`, x, y - 10, { s: 9 });
+    let x = M + 18; x += T(d.typ, x, y - 10, { b: true, s: 9 }); T(` · ${snTxt(d)}`, x, y - 10, { s: 9 });
     T(pRef(d).replace('S.', 'Seite'), A4[0] - M, y - 10, { right: true, s: 8, c: C.g });
     lines.forEach((l, i) => T(l, M + 18, y - 23 - i * 11, { s: 8.5, c: C.g }));
     y -= h; page.drawLine({ start: { x: M, y: y + 4 }, end: { x: A4[0] - M, y: y + 4 }, thickness: .6, color: C.l }); y -= 4;
@@ -1685,8 +1699,8 @@ async function renderPdf(c, pageRef) {
   /* ---------- Gerätedetails: nur Auffälliges und Geräte mit erweitertem Umfang */
   const bigDevs = ordered.filter(d => needsBigCard(c, d));
   const SUBD = 'Gerätedetails'; let lastGroup = null;
-  const metaRow = (d, x, w) => { const items = [['LINIE', d.linie || '–'], [d.child && d.child === c.parent ? 'PARENT-CASE' : 'CHILD-CASE', d.child || '–'], ['GEPRÜFT AM', geprueft(d)], ['NÄCHSTE PRÜFUNG', dueText(c, d)]]; const cw = w / 4;
-    items.forEach(([l, v], i) => { T(l, x + i * cw, y, { b: true, s: 6.3, c: C.g }); T(v, x + i * cw, y - 11, { s: 8.5, b: i === 3, max: cw - 4 }); }); };
+  const metaRow = (d, x, w) => { const items = [...(d.linie ? [['LINIE', d.linie]] : []), [d.child && d.child === c.parent ? 'PARENT-CASE' : 'CHILD-CASE', d.child || '–'], ['GEPRÜFT AM', geprueft(d)], ['NÄCHSTE PRÜFUNG', dueText(c, d)]]; const cw = w / items.length;
+    items.forEach(([l, v], i) => { T(l, x + i * cw, y, { b: true, s: 6.3, c: C.g }); T(v, x + i * cw, y - 11, { s: 8.5, b: i === items.length - 1, max: cw - 4 }); }); };
   const cardHead = (d, st, h) => { R(M, y - h, CW, h, C.k); const nb = num.get(d.id); R(M + 8, y - h + (h - 14) / 2, 22, 14, C.y); T(nb, M + 19, y - h + (h - 14) / 2 + 4, { center: true, b: true, s: 8.5 });
     let x = M + 38; x += T(d.typ || 'Gerät', x, y - h / 2 - 4, { b: true, s: h > 22 ? 11 : 10, c: C.w }); T(snTxt(d), x + 8, y - h / 2 - 3.5, { s: 8.5, c: C.mid }); badge(st, A4[0] - M - 8, y - h / 2 - 7); };
   if (bigDevs.length) { newPage(SUBD); sectionTitle('Gerätedetails'); T(kleinerEinsatz(c) ? 'Alle Geräte mit Ergebnis und Fotos.' : 'Geräte mit Hinweis oder Befund sowie Geräte mit erweitertem Prüfumfang. Alle übrigen Geräte: siehe Geräteliste.', M, y - 2, { s: 8, c: C.g }); y -= 16; }
@@ -1724,8 +1738,19 @@ async function renderPdf(c, pageRef) {
 
   /* ---------- Geräteliste (alle Geräte) */
   const SUBL = 'Geräteliste'; if (kleinerEinsatz(c)) { y -= 12; ensure(90 + devs.length * 15, SUBL); } else newPage(SUBL); sectionTitle('Geräteliste');
-  const cols = [['#', 18], ['Gerät', 102], ['Seriennummer', 82], [devs.some(d => d.child && d.child === c.parent) ? 'Case' : 'Child-Case', 74], ['Ergebnis', 94], ['Geprüft am', 50], ['Nächste Prüfung', 64], ['Seite', 31]];
-  const head = () => { R(M, y - 16, CW, 16, C.k); let x = M + 5; cols.forEach(([h, w], i) => { if (i === cols.length - 1) T(h, M + CW - 5, y - 11, { right: true, b: true, s: 7.5, c: C.w }); else T(h, x, y - 11, { b: true, s: 7.5, c: C.w }); x += w; }); y -= 16; };
+  // Spalten so breit wie ihr Inhalt, der Rest verteilt sich gleichmäßig als Abstand. Linie nur, wenn es welche gibt
+  const spalten = [['#', d => num.get(d.id), { c: C.g }], ['Gerät', d => d.typ || '–', { b: true, max: 100 }], ['Seriennummer', d => d.sn, { max: 80 }],
+    ...(hasLines ? [['Linie', d => d.linie || '', { max: 56 }]] : []), [devs.some(d => d.child && d.child === c.parent) ? 'Case' : 'Child-Case', d => d.child || '–', { c: C.g, max: 70 }],
+    ['Ergebnis', d => STL[devStatus(c, d)], { st: true }], ['Geprüft am', geprueft, { mitte: true }], ['Nächste Prüfung', d => dueText(c, d), { mitte: true }], ['Seite', d => pRef(d).replace('S. ', ''), { c: C.g, rechts: true }]]
+    .map(([h, wert, o]) => ({ h: [h], wert, ...o }));
+  let fs = 8;   // Schriftgröße der Zeilen
+  const breite = k => Math.max(...k.h.map(h => FB.widthOfTextAtSize(pdfTxt(h), 7.5)), Math.min(k.max || 999, Math.max(...devs.map(d => (k.b ? FB : F).widthOfTextAtSize(pdfTxt(k.wert(d)), fs) + (k.st ? 11 : 0)))));
+  const abstand = () => (CW - 10 - spalten.reduce((x, k) => x + (k.w = breite(k) + .5), 0)) / spalten.length;   // hinter „Ergebnis“ doppelt
+  if (abstand() < 10) { fs = 7.5; spalten.forEach(k => { if (k.mitte) k.h = k.h[0].split(' '); }); }   // eng: Überschrift der Datumsspalten in zwei Zeilen, Schrift etwas kleiner
+  const gapL = abstand(); spalten.reduce((x, k) => { k.x = x; return x + k.w + gapL * (k.st ? 2 : 1); }, M + 5);
+  const zelle = (k, t, yy, o) => k.mitte ? T(t, k.x + k.w / 2, yy, { ...o, center: true }) : k.rechts ? T(t, k.x + k.w, yy, { ...o, right: true }) : T(t, k.x, yy, { ...o, max: k.w + 2 });
+  const kopfH = Math.max(...spalten.map(k => k.h.length)) > 1 ? 25 : 16;
+  const head = () => { R(M, y - kopfH, CW, kopfH, C.k); spalten.forEach(k => k.h.forEach((h, i) => zelle(k, h, y - kopfH / 2 - 3 + (k.h.length - 1) * 4.5 - i * 9, { b: true, s: 7.5, c: C.w }))); y -= kopfH; };
   head();
   for (const g of groups) {
     if (ensure(36, SUBL)) head();
@@ -1733,11 +1758,9 @@ async function renderPdf(c, pageRef) {
     g.devs.forEach((d, i) => {
       if (ensure(15, SUBL)) head();
       const st = devStatus(c, d); if (st !== 'ok') R(M, y - 15, CW, 15, st === 'fail' ? hex('#FBE7EA') : hex('#FFF4D6')); else if (i % 2) R(M, y - 15, CW, 15, C.s);
-      const vals = [num.get(d.id), d.typ, d.sn, d.child || '–', null, geprueft(d), dueText(c, d), pRef(d).replace('S. ', '')]; let x = M + 5;
-      cols.forEach(([, w], j) => { const yy = y - 10.5;
-        if (j === 4) { icon(st, x, yy - 1, 7.5); T(STL[st], x + 11, yy, { s: 8, b: st === 'fail', c: st === 'fail' ? C.red : C.k }); }
-        else if (j === cols.length - 1) T(vals[j], M + CW - 5, yy, { right: true, s: 8, c: C.g });
-        else T(vals[j], x, yy, { s: 8, b: j === 1, c: j === 0 || j === 3 ? C.g : C.k, max: w - 6 }); x += w; });
+      spalten.forEach(k => { const yy = y - 10.5;
+        if (k.st) { icon(st, k.x, yy - 1, 7.5); T(STL[st], k.x + 11, yy, { s: fs, b: st === 'fail', c: st === 'fail' ? C.red : C.k }); }
+        else zelle(k, k.wert(d), yy, { s: fs, b: k.b, c: k.c || C.k }); });
       y -= 15; page.drawLine({ start: { x: M, y }, end: { x: A4[0] - M, y }, thickness: .4, color: C.l });
     });
     y -= 6;
@@ -1749,7 +1772,7 @@ async function renderPdf(c, pageRef) {
   const fotoItems = ordered.flatMap(d => { const all = devPhotos(c, d); return all.map((p, i) => [p, d, i, all.length]).slice(needsBigCard(c, d) ? (all.length > 1 ? 3 : 1) : 0); });
   if (fotoItems.length) {
     y -= 8; ensure(150, SUBF); sectionTitle('Fotodokumentation');
-    T('Alle weiteren Fotos, sortiert nach Linie.', M, y - 2, { s: 8, c: C.g }); y -= 16;
+    T('Alle weiteren Fotos, sortiert nach Gerätetyp.', M, y - 2, { s: 8, c: C.g }); y -= 16;
     const per = 6, gap = 6, fw = (CW - gap * (per - 1)) / per, fh = fw * 0.75, rowH = fh + 22;
     let lastG = null, col = 0;
     for (const [pid, d, i, n] of fotoItems) {

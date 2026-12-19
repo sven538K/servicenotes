@@ -321,18 +321,25 @@ textarea.inp{height:auto;min-height:84px;padding:11px 14px;resize:none}
 .zr{display:grid;grid-template-columns:80px minmax(0,1fr) 46px;gap:12px;align-items:center;width:100%;border:0;background:none;padding:0;text-align:left;font-size:15px} button.zr{min-height:36px} .zr>span{text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
 .blink{animation:blink 1.2s} @keyframes blink{0%,60%{box-shadow:inset 0 0 0 3px var(--accent)}100%{box-shadow:inset 0 0 0 3px transparent}}
 
-/* Zeiten: Monatskalender, darunter (quer: daneben) die Einsätze */
-.zseite{flex:1 1 0!important;min-height:0;display:flex;flex-direction:column;gap:var(--g2)} .zseite .pg.cols{grid-template-columns:minmax(0,1fr)} .zseite>.card{flex-shrink:0}
-.monat{gap:10px} .monat .row .btn{min-width:54px;font-size:22px;line-height:1} .zleg b{color:var(--text);font-variant-numeric:tabular-nums}
-.mg{display:grid;grid-template-columns:50px repeat(7,minmax(0,1fr));gap:5px} .mg>i{font-style:normal;font-size:13px;font-weight:600;color:var(--muted);text-align:center}
-.mt{border:0;background:var(--soft);border-radius:var(--rs);padding:5px 6px;min-height:66px;display:flex;flex-direction:column;gap:4px;text-align:left;min-width:0;overflow:hidden} button.mt{cursor:pointer}
-.mt.da{background:#fff;box-shadow:inset 0 0 0 1px var(--edge)} .mt.fehlt{background:var(--warnbg);color:var(--warnfg)} .mt.fremd{opacity:.4}
-.mt .mk{display:flex;justify-content:space-between;align-items:center;font-size:14px;font-variant-numeric:tabular-nums;line-height:20px} .mk b{font-weight:600;color:var(--muted)} .mk span{font-weight:700} .mk .heute{background:var(--dark);color:#fff;border-radius:10px;min-width:22px;text-align:center;padding:0 4px}
-.mt .zb{height:12px;border-radius:4px;width:100%} .mt .zb i{box-shadow:inset -1px 0 #fff;font-size:0} .mt small{font-size:12px;line-height:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100%}
-.mw{display:flex;flex-direction:column;justify-content:center;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap} .mw span{font-size:14px;font-weight:700;color:var(--text)}
-@media (orientation:landscape) and (min-width:900px){ .zseite{display:grid;grid-template-columns:minmax(0,1fr) 290px;grid-template-rows:minmax(0,1fr)} .zseite>.card{align-self:start} .zseite>.pg{height:100%} .mt{min-height:58px;padding:3px 6px;gap:3px} .monat{gap:8px;padding-block:12px} }
+/* Zeiten: Monatskalender mit den Reisen als Balken, darunter (quer: daneben) die Einsätze */
+.zseite{flex:1 1 0!important;min-height:0;display:flex;flex-direction:column;gap:var(--g2);overflow:hidden auto} .zseite .pg.cols{grid-template-columns:minmax(0,1fr)} .zseite>.card{flex-shrink:0}
+.monat{gap:6px;--kopf:28px;--rb:40px} .monat .row .btn{min-width:54px;font-size:22px;line-height:1}
+.mk,.mo{display:grid;grid-template-columns:50px repeat(7,minmax(0,1fr));column-gap:5px} .mk i{font-style:normal;font-size:13px;font-weight:600;color:var(--muted);text-align:center}
+.mo{grid-template-rows:var(--kopf) repeat(var(--z),var(--rb));row-gap:4px;padding-bottom:4px}
+.mw{grid-row:1/-1;align-self:center;font-size:13px;color:var(--muted);white-space:nowrap}
+.mt{grid-row:1/-1;background:var(--soft);border-radius:var(--rs);margin-bottom:-4px;padding:4px 6px;font-size:14px;font-weight:600;color:var(--muted);font-variant-numeric:tabular-nums} .mt.fremd{opacity:.4}
+.mt .heute{display:inline-block;background:var(--dark);color:#fff;border-radius:10px;min-width:22px;text-align:center;padding:0 4px;line-height:20px}
+.rb{z-index:1;border:0;border-radius:7px;background:var(--accent);color:var(--text);margin:0 3px;padding:2px 8px;display:flex;flex-direction:column;justify-content:center;text-align:left;min-width:0;cursor:pointer}
+.rb b,.rb small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100%;line-height:17px} .rb b{font-size:14px} .rb small{font-size:12px;font-variant-numeric:tabular-nums}
+.rb.plan,.zleg .rb.plan{background:#fff;box-shadow:inset 0 0 0 2px var(--dark)} .rb.done,.zleg .rb.done{background:#CFCFCF} .zleg .rb{padding:0;margin:0 6px 0 0} .zleg .rb.run{background:var(--accent)}
+button.rb.vor{border-top-left-radius:0;border-bottom-left-radius:0;margin-left:0} button.rb.nach{border-top-right-radius:0;border-bottom-right-radius:0;margin-right:0}
+@media (orientation:landscape) and (min-width:900px){ .zseite{display:grid;grid-template-columns:minmax(0,1fr) 290px;grid-template-rows:minmax(0,1fr)} .zseite>.card{align-self:start;max-height:100%;overflow:hidden auto} .zseite>.pg{height:100%} .monat{gap:4px;padding-block:10px;--kopf:22px;--rb:34px} .mt{padding:2px 6px} .rb b,.rb small{line-height:16px} }
 
 /* Mehr als 10 Stunden aktive Arbeitszeit */
 .zlang{background:var(--badbg);color:var(--badfg);border-radius:var(--rs);padding:8px 12px;font-size:15px;font-weight:700} .zlang small{display:block;font-size:13px;font-weight:400}
 .zleg .rot{background:var(--bad)} .zr>.ueb{background:var(--bad);color:#fff;border-radius:7px;padding:2px 4px;margin:0 -4px;text-align:center}
-.mt.lang{background:var(--badbg);color:var(--badfg);box-shadow:inset 0 0 0 2px var(--bad)} .mt.lang .mk b:not(.heute){color:var(--badfg)}
+
+/* Fehlende Buchung: Zeit davor ist unklar und zählt nicht */
+.zb .unklar,.zleg .unklar{background:repeating-linear-gradient(135deg,#F5B971 0 6px,var(--warnbg) 6px 12px);color:var(--warnfg)} .zt-s.unklar{border-color:#E08A1E;background:var(--warnbg);color:var(--warnfg);font-weight:600}
+.zfehlt{display:flex;align-items:center;gap:8px;background:var(--warnbg);color:var(--warnfg);border-radius:var(--rs);padding:8px 8px 8px 12px} .zfehlt b{font-size:16px} .zfehlt small{display:block;font-size:14px} .zfehlt .btn{flex:none} .zfehlt .ghost{color:var(--warnfg);padding-inline:10px}
+.zr>.wa{background:var(--warnbg);color:var(--warnfg);border-radius:7px;padding:2px 4px;margin:0 -4px;text-align:center}
