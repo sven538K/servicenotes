@@ -349,3 +349,5 @@ button.rb.vor{border-top-left-radius:0;border-bottom-left-radius:0;margin-left:0
 .kliste.hoch{top:auto;bottom:calc(var(--h) + 6px)} .kliste[hidden]{display:none}
 .kopt{display:flex;align-items:center;gap:12px;width:100%;min-height:56px;padding:6px 14px;border:0;border-bottom:1px solid var(--line);background:none;text-align:left;color:var(--text);cursor:pointer} .kopt:last-child{border:0} .kopt:active{background:var(--chip)}
 .kopt b{flex:1;min-width:0} .kopt span{flex:none;max-width:55%;color:#565656;font-size:16px;text-align:right}
+/* Liste der Gerätetypen liegt über dem Dialog, Maße setzt typWahl() */
+.kliste.fest{right:auto} .kliste.fest .kopt{min-height:48px}

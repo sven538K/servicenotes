@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.14.1';
+const APP_VERSION = '0.14.2';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -398,25 +398,58 @@ function tagFehlt(c, day, p) {
   });
   return out;
 }
-function tagCalc(c, day) {
+function tagRoh(c, day) {
   const p = tagPunkte(c, day), sum = { fahrt: 0, reise: 0, arbeit: 0 }, last = p[p.length - 1], fehlt = tagFehlt(c, day, p);
   fehlt.forEach(f => { if (f.v?.kat) f.v.unklar = f.n; });
   p.forEach((x, i) => { x.bis = p[i + 1]?.t || (x.kat && c.reise.tage[day]?.ueber ? '24:00' : null); x.min = x.bis ? minOf(x.bis) - minOf(x.t) : 0; if (x.kat && x.bis && !x.unklar) sum[x.kat] += x.min; });
   return { p, sum, fehlt, offen: last?.kat && !last.bis ? last.kat : '' };
 }
+/* Gesetzliche Pause (§ 4 ArbZG, Wunsch von Sven: immer automatisch abziehen): über 6 Stunden 30 Minuten, über 9 Stunden 45 Minuten.
+   Es zählt die aktive Arbeitszeit (Arbeit + selbst fahren) einer Schicht über alle Einsätze, auch über Mitternacht; ab 5 Stunden frei beginnt eine neue.
+   Eingetragene Pausen und freie Lücken ab 15 Minuten sind schon nicht mitgezählt, abgezogen wird nur der Rest.
+   Ergebnis: [{ id: Einsatz, day, k: Zeitart, min }], zuerst von der Arbeitszeit. lauf = laufenden Abschnitt bis jetzt mitrechnen */
+const pauseSoll = min => min - 30 > 540 ? 45 : min > 360 ? 30 : 0;
+function pauseAbzug(c, day, lauf) {
+  const alle = [...cases.filter(x => x.v === 2 && x.id !== c?.id), ...(c ? [c] : [])], teile = [], out = [];
+  [-1, 0, 1].forEach(n => { const d = addDays(day, n), m = n * 1440;
+    alle.filter(x => x.reise?.tage?.[d] || tagKat(x, addDays(d, -1))).forEach(x => {
+      tagSegs(x, d).forEach(s => { if (s.bis && !['luecke', 'pause'].includes(s.k) && (lauf || !s.lauf)) teile.push({ id: x.id, day: d, k: s.k, von: s.von + m, bis: s.bis + m }); });
+      // Fehlt ein Start, ist die Lücke davor keine Pause
+      tagRoh(x, d).fehlt.forEach(f => { if (f.n === 'Start' && f.v) teile.push({ k: 'unklar', von: minOf(f.v.t) + m, bis: minOf(f.x.t) + m }); });
+    }); });
+  teile.sort((a, b) => a.von - b.von);
+  const schichten = []; let ende = -Infinity;
+  teile.forEach(t => {
+    const frei = t.von - ende; if (frei >= 300) schichten.push({ t: [], frei: 0 }); else if (frei >= 15) schichten.at(-1).frei += frei;
+    schichten.at(-1).t.push(t); ende = Math.max(ende, t.bis);
+  });
+  schichten.forEach(x => {
+    const g = new Map(); x.t.filter(t => t.k === 'arbeit' || t.k === 'fahrt').forEach(t => { const k = [t.id, t.day, t.k].join('|'), e = g.get(k) || { id: t.id, day: t.day, k: t.k, min: 0 }; e.min += t.bis - t.von; g.set(k, e); });
+    const l = [...g.values()].sort((a, b) => a.k !== b.k ? (a.k === 'arbeit' ? -1 : 1) : b.min - a.min);
+    let rest = Math.max(0, pauseSoll(l.reduce((y, e) => y + e.min, 0)) - x.frei);
+    l.forEach(e => { const min = Math.min(rest, e.min); rest -= min; if (min) out.push({ ...e, min }); });
+  });
+  return out.filter(x => x.day === day);
+}
+// Stunden eines Tages im Einsatz, Pause schon abgezogen
+function tagCalc(c, day) {
+  const r = tagRoh(c, day); r.pause = 0;
+  pauseAbzug(c, day).filter(x => x.id === c.id).forEach(x => { r.sum[x.k] -= x.min; r.pause += x.min; });
+  return r;
+}
 /* Zeitbalken (Wunsch eines Kollegen): grau = nicht gebucht. Abschnitte eines Tages in Minuten; heute läuft der letzte bis jetzt,
    an früheren Tagen ohne Ende bleibt er offen (ende: true) */
 function tagSegs(c, day) {
-  const r = tagCalc(c, day), l = r.p.at(-1), d = new Date(), jetzt = d.getHours() * 60 + d.getMinutes();
+  const r = tagRoh(c, day), l = r.p.at(-1), d = new Date(), jetzt = d.getHours() * 60 + d.getMinutes();
   const out = r.p.filter(x => x.bis && x.min > 0).map(x => ({ von: minOf(x.t), bis: minOf(x.bis), k: x.unklar ? 'unklar' : x.kat || (x.e && evWirkung(x.e) === 'pause' ? 'pause' : 'luecke') }));
   if (r.offen && day === today() && jetzt > minOf(l.t)) out.push({ von: minOf(l.t), bis: jetzt, k: r.offen, lauf: true });
   else if (r.offen && day < today()) out.push({ von: minOf(l.t), bis: null, k: 'ende' });
   return out;
 }
-// Aktive Arbeitszeit eines Tages (Minuten): Arbeit + selbst fahren, über alle Einsätze, heute bis jetzt. Reisezeit (Flug, Taxi) zählt nicht.
+// Aktive Arbeitszeit eines Tages (Minuten): Arbeit + selbst fahren, über alle Einsätze, ohne Pause, heute bis jetzt. Reisezeit (Flug, Taxi) zählt nicht.
 // Mehr als 10 Stunden werden überall rot hervorgehoben
 const AKTIV_MAX = 600;
-const aktiv = day => cases.filter(c => c.v === 2 && hasReise(c)).reduce((x, c) => x + tagSegs(c, day).reduce((y, s) => y + (s.bis && (s.k === 'fahrt' || s.k === 'arbeit') ? s.bis - s.von : 0), 0), 0);
+const aktiv = day => cases.filter(c => c.v === 2 && hasReise(c)).reduce((x, c) => x + tagSegs(c, day).reduce((y, s) => y + (s.bis && (s.k === 'fahrt' || s.k === 'arbeit') ? s.bis - s.von : 0), 0), 0) - pauseAbzug(null, day, true).reduce((x, p) => x + p.min, 0);
 const zuLang = day => aktiv(day) > AKTIV_MAX;
 const hm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 const balken = (segs, a, b, zahlen) => `<div class="zb ${zahlen ? 'gross' : ''}">${segs.map(s => { const bis = s.bis ?? b, w = (bis - s.von) / (b - a) * 100;
@@ -658,7 +691,7 @@ V.reise = () => {
     // Abgeschlossene frühere Tage brauchen keine Vorschläge mehr, nur noch die Möglichkeit zum Nachtragen
     const vorschlag = d === heute || r.offen || !r.p.length;
     return `<div class="card stack" data-karte="${d}"><h2>${d === heute ? 'Heute · ' : ''}${wtag(d)} ${dm(d)}</h2>
-      ${Object.keys(KAT).some(k => r.sum[k]) ? `<div class="zsum">${Object.entries(KAT).filter(([k]) => r.sum[k]).map(([k, n]) => `<span>${n} <b>${std(r.sum[k])}</b></span>`).join('')}</div>` : ''}
+      ${Object.keys(KAT).some(k => r.sum[k]) ? `<div class="zsum">${Object.entries(KAT).filter(([k]) => r.sum[k]).map(([k, n]) => `<span>${n} <b>${std(r.sum[k])}</b></span>`).join('')}${r.pause ? `<span class="zpause">Pause abgezogen <b>${std(r.pause)}</b></span>` : ''}</div>` : ''}
       ${zuLang(d) ? `<div class="zlang">Über 10 Stunden: ${std(aktiv(d))} aktive Arbeitszeit<small>Arbeitszeit extern und Fahrzeugführer</small></div>` : ''}${tagBalken(c, d)}
       ${r.fehlt.map(f => `<div class="zfehlt"><span class="grow"><b>${f.n} fehlt</b><small>${f.v?.e ? `zwischen ${f.v.t} ${esc(f.v.n)} und ${f.x.t} ${esc(f.x.n)}` : `vor ${f.x.t} ${esc(f.x.n)}`}${f.v?.unklar ? `. ${std(f.v.min)} Std. zählen noch nicht.` : ''}</small></span><button class="btn sec kl" data-act="evPasst" data-d="${d}" data-id="${esc(f.x.e.id)}">Passt so</button><button class="btn pri" data-act="evAdd" data-nach="1" data-d="${d}" data-a="${f.a}">Nachtragen</button></div>`).join('')}
       ${r.p.length ? `<div class="zt">${r.p.map(x => { const dauer = x.bis ? `<span class="zt-s ${x.unklar ? 'unklar' : x.kat || 'null'}">${x.unklar ? `${x.unklar} fehlt` : x.kat ? `${KAT[x.kat]} <b>${std(x.min)}</b>` : 'zählt nicht'}</span>` : '';
@@ -758,12 +791,33 @@ function kundenWahl() {
   const v = window.visualViewport, o = v ? v.offsetTop : 0, r = i.getBoundingClientRect(), unten = o + (v ? v.height : innerHeight) - r.bottom - 12, oben = r.top - Math.max(o, $('.wrap').getBoundingClientRect().top) - 12;
   const hoch = unten < 170 && oben > unten; l.classList.toggle('hoch', hoch); l.style.maxHeight = Math.max(57, Math.min(336, hoch ? oben : unten)) + 'px';
 }
-const kundenZu = () => { const l = $('.kliste'); if (l) l.hidden = true; };
-document.addEventListener('focusin', e => { if (e.target.id === 'nc-kunde') { kundenWahl(); return; } if (!e.target.closest?.('.kwahl')) kundenZu(); });
+// Gerätetyp beim Anlegen von Hand: Vorschläge aus der Checklisten-Datei (`typen`) und allen Einsätzen. Leerzeichen und Striche sind beim Suchen egal
+const typKurz = s => String(s || '').toUpperCase().replace(/[\s-]+/g, '');
+function typListe() {
+  const m = new Map(), dazu = t => { t = gross(String(t || '').replace(/^\s*MESSKOPF\s+/i, '')); if (t && !m.has(typKurz(t))) m.set(typKurz(t), t); };
+  (Array.isArray(CHECKLIST.typen) ? CHECKLIST.typen : []).forEach(dazu); cases.forEach(c => c.devices.forEach(d => dazu(d.typ)));
+  // Solange es keine Typen gibt, wenigstens die Gerätearten
+  if (!m.size) (CHECKLIST.families || []).forEach(f => dazu(f.match?.[0]));
+  return [...m.values()].sort((a, b) => a.localeCompare(b, 'de', { numeric: true }));
+}
+// Liegt über dem Dialog (nicht darin), sonst schneidet der scrollende Dialog sie ab
+function typWahl() {
+  const i = $('#nd-typ'), l = $('#nd-typen'); if (!i || !l) return;
+  const w = i.value.toUpperCase().split(/\s+/).map(typKurz).filter(Boolean), alle = typListe().filter(t => w.every(x => typKurz(t).includes(x)));
+  l.innerHTML = alle.map(t => `<button class="kopt" type="button" data-act="pickTyp" data-k="${esc(t)}"><b>${esc(t)}</b></button>`).join('');
+  l.hidden = !alle.length || (alle.length === 1 && typKurz(alle[0]) === typKurz(i.value)); if (l.hidden) return;
+  l.scrollTop = 0;
+  const v = window.visualViewport, o = v ? v.offsetTop : 0, r = i.getBoundingClientRect(), unten = o + (v ? v.height : innerHeight) - r.bottom - 12, oben = r.top - o - 12, hoch = unten < 120 && oben > unten;
+  const m = $('#modal').getBoundingClientRect();
+  l.style.cssText = `left:${r.left - m.left}px;width:${r.width}px;max-height:${Math.max(57, Math.min(392, hoch ? oben : unten))}px;` + (hoch ? `bottom:${m.bottom - r.top + 6}px;top:auto` : `top:${r.bottom - m.top + 6}px`);
+}
+const kundenZu = () => document.querySelectorAll('.kliste').forEach(l => { l.hidden = true; });
+document.addEventListener('focusin', e => { if (e.target.id === 'nd-typ') { typWahl(); return; } if (e.target.id === 'nc-kunde') { kundenWahl(); return; } if (!e.target.closest?.('.kwahl,.kliste')) kundenZu(); });
 document.addEventListener('click', e => { const i = e.target; if (i.dataset?.cas !== undefined && i.value === CAS) i.setSelectionRange(3, 3); });   // Cursor hinter „CAS“
-document.addEventListener('pointerdown', e => { if (!e.target.closest('.kwahl')) kundenZu(); });
-document.addEventListener('input', e => { if (e.target.id === 'nc-kunde') kundenWahl(); });
-window.visualViewport?.addEventListener('resize', () => { if ($('.kliste')?.hidden === false) kundenWahl(); });
+document.addEventListener('pointerdown', e => { if (!e.target.closest('.kwahl,.kliste')) kundenZu(); });
+document.addEventListener('input', e => { if (e.target.id === 'nc-kunde') kundenWahl(); if (e.target.id === 'nd-typ') typWahl(); });
+window.visualViewport?.addEventListener('resize', () => { if ($('.kliste')?.hidden === false) { kundenWahl(); typWahl(); } });
+document.addEventListener('scroll', e => { if (e.target.classList?.contains('sheet')) kundenZu(); }, true);
 function readForm() {
   const v = id => $('#nc-' + id).value.trim(), t = $('#nc-termin').dataset;
   return { art: document.querySelector('#nc-art .chip.on').dataset.k, von: t.von, bis: t.bis, woche: t.woche, parent: casNr(v('parent')), kunde: v('kunde'), land: v('land'),
@@ -802,12 +856,24 @@ function ergebnis(c, d, locked) {
   if (!direktArt(c, d) || locked) return p('', locked ? 'Offen' : 'Checkliste ›');
   return `<div class="q">${[['ok', 'Bestanden'], ['note', 'Bestanden mit Hinweis'], ['fail', 'Nicht bestanden']].map(([st, n]) => `<button class="qb ${PILLE[st][0]}" data-act="direkt" data-id="${d.id}" data-st="${st}" aria-label="${n}">${ICON[PILLE[st][1]]}</button>`).join('')}</div>`;
 }
-CT.dev = c => {
-  const locked = !!c.closed?.at, n = c.devices.length, q = ui.search.trim(), qd = digits(q), bySn = ui.group === 'sn';
+// Geräte, die Suche und Filter gerade zeigen
+function sichtbar(c) {
+  const q = ui.search.trim(), qd = digits(q);
   let devs = c.devices.filter(d => !q || (qd && digits(d.sn).includes(qd)) || d.sn.toLowerCase().includes(q.toLowerCase()) || (d.typ || '').toLowerCase().includes(q.toLowerCase()));
   if (ui.filter === 'offen') devs = devs.filter(d => !devDone(c, d));
   if (ui.filter === 'erledigt') devs = devs.filter(d => devDone(c, d));
   if (ui.filter === 'probleme') devs = devs.filter(d => devDone(c, d) && devStatus(c, d) !== 'ok');
+  return devs;
+}
+/* „Alle“ beim Auswählen: zuerst die offenen; sind die alle erledigt (oder weggefiltert), die mit schnellem Ergebnis zum Zurücknehmen */
+const schnellOffen = (c, d) => direktArt(c, d) && !devStarted(c, d);
+function alleWahl(c) {
+  const l = sichtbar(c), offen = l.filter(d => !devStarted(c, d)), fertig = l.filter(d => d.direkt);
+  return l.some(d => schnellOffen(c, d)) ? offen : fertig.length ? fertig : l;
+}
+CT.dev = c => {
+  const locked = !!c.closed?.at, n = c.devices.length, bySn = ui.group === 'sn';
+  let devs = sichtbar(c);
   if (bySn) devs = [...devs].sort((a, b) => a.sn.localeCompare(b.sn, 'de', { numeric: true }));
   const groups = {};
   const keyOf = d => !bySn && mitFam(c) ? d.fam : 'alle';
@@ -841,7 +907,7 @@ CT.info = c => `<div class="two"><div class="card stack"><div class="row"><h2 cl
 const caseBar = c => {
   const sg = stage(c), n = c.devices.length, done = c.devices.filter(d => devDone(c, d)).length, sel = ui.selected.size;
   const hint = !n ? 'Noch keine Geräte' : done < n ? `Noch ${n - done} Gerät${n - done === 1 ? '' : 'e'} offen` : 'Noch: Kundenzustand nachher';
-  const bar = ui.selecting && ui.ctab === 'dev' && ui.view === 'case' ? `<b class="hint nowrap">${sel} ausgewählt</b>${(() => { const off = cur().devices.filter(d => !devStarted(cur(), d)); const alle = off.length && off.every(d => ui.selected.has(d.id)); return `<button class="btn sec" data-act="selAll">${alle ? 'Keine' : 'Alle'}</button>`; })()}<button class="btn sec" data-act="bulkLinie" ${sel ? '' : 'disabled'}>Linie zuweisen</button><button class="btn ok" data-act="bulk" ${sel ? '' : 'disabled'}>Bestanden</button><button class="btn sec bad-l" data-act="delDevs" ${sel ? '' : 'disabled'}>Löschen</button><button class="btn sec" data-act="selMode">Fertig</button>`
+  const bar = ui.selecting && ui.ctab === 'dev' && ui.view === 'case' ? `<b class="hint nowrap">${sel} ausgewählt</b><button class="btn sec" data-act="selAll">${(l => l.length && l.every(d => ui.selected.has(d.id)))(alleWahl(c)) ? 'Keine' : 'Alle'}</button><button class="btn sec" data-act="bulkLinie" ${sel ? '' : 'disabled'}>Linie</button>${(l => l.some(d => d.direkt) && !l.some(d => schnellOffen(c, d)))(c.devices.filter(d => ui.selected.has(d.id))) ? '<button class="btn pri" data-act="bulkWeg">Zurücknehmen</button>' : `<button class="btn ok" data-act="bulk" ${sel ? '' : 'disabled'}>Bestanden</button>`}<button class="btn sec bad-l" data-act="delDevs" ${sel ? '' : 'disabled'}>Löschen</button><button class="btn sec" data-act="selMode">Fertig</button>`
     : c.closed?.at ? `<span class="hint ok">${ICON.check} Abgeschlossen am ${fmtD(c.closed.at)}</span><button class="btn sec" data-act="reopen">Wieder öffnen</button><button class="btn pri" data-act="go" data-view="done">${ARTEN[c.art].flow ? 'Bericht &amp; CE-Übertragung' : 'Bericht'}</button>`
     : sg === 1 ? `<span class="hint bad">${ICON.warn} ${hint}</span><button class="btn" disabled>${ICON.lock} Zum Abschluss</button>`
     : `<span class="hint ok">${ICON.check} Alle Geräte erledigt</span><button class="btn pri" data-act="goSign">Zum Abschluss</button>`;
@@ -1242,19 +1308,22 @@ const ACT = {
       <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok" data-req="d,t">Hinzufügen</button></div>`);
     if (r) { evPush(cur(), r.d, evNeu(r.a, r.t.slice(0, 5))); saveReise(); render(); }
   },
+  // Typ übernehmen und gleich weiter zur Seriennummer
+  pickTyp(ds) { const sn = $('#modal [name=sn]'); $('#nd-typ').value = ds.k; kundenZu(); if (!sn.value) sn.focus(); else $('#nd-typ').blur(); },
   pickCase(ds) { document.querySelectorAll('#nd-case .chip').forEach(b => b.classList.toggle('on', b.dataset.k === ds.k)); $('#nd-child').hidden = ds.k === 'parent'; },
   async addDev() {
     const c = cur();
-    const known = [...new Set([...c.devices.map(d => d.typ), ...(c.checklist.families || []).map(f => f.match?.[0])].filter(Boolean))];
     // Zu einem Case gehört genau ein Gerät: Die Frage kommt, solange der Parent-Case noch keins hat
     const frei = !!c.parent && !c.devices.some(d => gross(d.child) === gross(c.parent));
-    const r = await modal(`<h2>Gerät hinzufügen</h2>
-      <label class="field">Gerätetyp<input class="inp" ${GROSS} name="typ" list="typen" placeholder="z. B. SPARK 6030 HF"><datalist id="typen">${known.map(t => `<option value="${esc(t)}">`).join('')}</datalist></label>
+    const frage = modal(`<h2>Gerät hinzufügen</h2>
+      <label class="field kwahl">Gerätetyp<input class="inp" id="nd-typ" ${GROSS} name="typ" placeholder="z. B. SPARK 6030 HF"></label>
       <label class="field">Seriennummer (Pflicht)<input class="inp" ${GROSS} inputmode="numeric" name="sn" placeholder="z. B. SN-2168-0094 oder 7533/1845-0611"></label>
       <div class="chips ins">${['SN-', '-', '/'].map(x => `<button class="chip" type="button" data-ins="${x}" data-ziel="sn">${x}</button>`).join('')}</div>
       ${frei ? `<div class="field">Mit Parent-Case ${esc(c.parent)} verknüpfen?<div class="chips" id="nd-case"><button class="chip on" data-act="pickCase" data-k="parent">Ja, verknüpfen</button><button class="chip" data-act="pickCase" data-k="child">Nein</button></div></div>` : ''}
       <label class="field" id="nd-child" ${frei ? 'hidden' : ''}>Child-Case (optional)<input class="inp" ${CASFELD} name="child" value="${CAS}"></label>
       <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok" data-req="sn">Hinzufügen</button></div>`);
+    $('#modal').insertAdjacentHTML('beforeend', '<div class="kliste fest" id="nd-typen" hidden></div>');
+    const r = await frage;
     if (!r) return; const child = frei && $('#nd-case .on').dataset.k === 'parent' ? c.parent : casNr(r.child);
     const sn = gross(r.sn);
     if (!SN_RE.test(sn) && !confirm(`„${sn}“ passt zu keinem bekannten Seriennummer-Format (SN-2042-0091 oder 13053/580-0211). Trotzdem übernehmen?`)) return;
@@ -1293,9 +1362,9 @@ const ACT = {
   },
   selMode() { ui.selecting = !ui.selecting; ui.selected.clear(); render(); },
   sel(ds) { ui.selected.has(ds.id) ? ui.selected.delete(ds.id) : ui.selected.add(ds.id); render(); },
-  // Alle noch nicht angefangenen Geräte auswählen (einzelne lassen sich danach wieder abwählen); nochmal tippen = keine
-  selAll() { const c = cur(), off = c.devices.filter(d => !devStarted(c, d)); if (off.length && off.every(d => ui.selected.has(d.id))) ui.selected.clear(); else off.forEach(d => ui.selected.add(d.id)); render(); },
-// Ergebnis direkt setzen: Bestanden = ein Tipp und fertig, sonst weiter zu Grund, Notiz und Foto
+  // Nochmal tippen = keine; einzelne lassen sich danach an- und abwählen
+  selAll() { const l = alleWahl(cur()), an = l.length && l.every(d => ui.selected.has(d.id)); ui.selected.clear(); if (!an) l.forEach(d => ui.selected.add(d.id)); render(); },
+  // Ergebnis direkt setzen: Bestanden = ein Tipp und fertig, sonst weiter zu Grund, Notiz und Foto
   direkt(ds) {
     const c = cur(), d = c.devices.find(x => x.id === ds.id), neu = !d.direkt; if (c.closed?.at) return;
     d.direkt = { ...(ds.st === 'ok' ? {} : d.direkt), st: ds.st, at: fertigAt(d) };
@@ -1320,12 +1389,21 @@ const ACT = {
   },
   // Mehrere auf einmal: nur Geräte, die man direkt antippen darf. X-RAY, Centerwave, Preheater brauchen die Checkliste.
   async bulk() {
-    const c = cur(), alle = c.devices.filter(d => ui.selected.has(d.id)), sel = alle.filter(d => direktArt(c, d) && !devStarted(c, d)), rest = alle.length - sel.length;
+    const c = cur(), alle = c.devices.filter(d => ui.selected.has(d.id)), sel = alle.filter(d => schnellOffen(c, d)), rest = alle.length - sel.length;
     if (!sel.length) { toast('Geht nur bei offenen Geräten ohne Pflicht-Checkliste'); return; }
     const r = await modal(`<h2>${nOf(sel.length, 'Gerät', 'Geräte')} auf „Bestanden“ setzen?</h2>${rest ? `<div class="small muted">${nOf(rest, 'Gerät bleibt', 'Geräte bleiben')} außen vor: schon angefangen oder mit Pflicht-Checkliste.</div>` : ''}
       <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn ok" data-m="ok">Bestanden</button></div>`);
     if (!r) return; sel.forEach(d => { d.direkt = { st: 'ok', at: fertigAt(d) }; });
     ui.selecting = false; ui.selected.clear(); save(); render(); toast(`${nOf(sel.length, 'Gerät', 'Geräte')} bestanden`);
+  },
+  // Schnelle Ergebnisse gesammelt zurücknehmen; ausgefüllte Checklisten bleiben
+  async bulkWeg() {
+    const c = cur(), alle = c.devices.filter(d => ui.selected.has(d.id)), sel = alle.filter(d => d.direkt), rest = alle.length - sel.length, text = sel.some(d => d.direkt.reason || d.direkt.note);
+    if (!sel.length || c.closed?.at) return;
+    const r = await modal(`<h2>${nOf(sel.length, 'Ergebnis', 'Ergebnisse')} zurücknehmen?</h2><div>${sel.length === 1 ? `<b>${esc(sel[0].sn)}</b> ist` : 'Die Geräte sind'} danach wieder offen.${text ? ' Gründe und Notizen werden gelöscht, Fotos bleiben.' : ''}</div>${rest ? `<div class="small muted">${nOf(rest, 'Gerät bleibt', 'Geräte bleiben')} unverändert: noch offen oder mit Checkliste.</div>` : ''}
+      <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok">Zurücknehmen</button></div>`);
+    if (!r) return; sel.forEach(d => { d.war = d.direkt.at; delete d.direkt; });
+    ui.selecting = false; ui.selected.clear(); save(); render(); toast(`${nOf(sel.length, 'Gerät ist', 'Geräte sind')} wieder offen`);
   },
   openDev(ds) {
     const c = cur();
