@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.14.3';
+const APP_VERSION = '0.14.4';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -296,7 +296,9 @@ const partsTxt = list => list.map(p => `${p.name}${p.qty > 1 ? ' ×' + p.qty : '
 const direktArt = (c, d) => mitFam(c) && /LASER|LUMP|CENTERVIEW|CAPACITANCE|SPARK/i.test(famObj(c, d.fam)?.name || '');
 const stepsDone = (c, d) => !!d.direkt || stepsFor(c, d).every(s => d.ans[s.id]?.doneAt);
 const anyNok = (c, d) => d.direkt ? d.direkt.st !== 'ok' : stepsFor(c, d).some(s => d.ans[s.id]?.st === 'nok');
-const critNok = (c, d) => d.direkt ? d.direkt.st === 'fail' : stepsFor(c, d).some(s => s.critical && d.ans[s.id]?.st === 'nok');
+// `nurHinweis` am Schritt: Gründe, mit denen das Gerät trotz entscheidendem Schritt bestehen kann (z. B. Werte an der Anzeige abgelesen)
+const kritisch = (s, a) => !!s.critical && !(a?.reason && s.nurHinweis?.includes(a.reason));
+const critNok = (c, d) => d.direkt ? d.direkt.st === 'fail' : stepsFor(c, d).some(s => d.ans[s.id]?.st === 'nok' && kritisch(s, d.ans[s.id]));
 const needsPassQ = (c, d) => !d.direkt && stepsDone(c, d) && anyNok(c, d) && !critNok(c, d);
 function devFail(c, d) { return critNok(c, d) || (needsPassQ(c, d) && d.pass === 'nein'); }
 // Wartung und Reparatur haben keinen Flow, die trägt der Techniker selbst in CE ein
@@ -940,7 +942,7 @@ function stepBody(c, d, step, idx, a) {
   const ohne = !!a.noPhoto?.on, fotos = (need, label) => `<div class="field">${label}${ohne && !(a.photos || []).length ? '' : photoGrid(a.photos, ohne ? 0 : need, 'ans', false)}</div>${(a.photos || []).length < need || ohne ? noPhotoBox(a.noPhoto, 'ans') : ''}`;
   const links = (step.photo ? fotos(step.photo, 'Pflichtfoto') : '') + `<div class="yn"><button class="btn ${a.st === 'ok' ? 'ok' : 'sec'}" data-act="ans" data-f="st" data-v="ok">${isCheck ? 'Ja, erledigt' : 'OK'}</button><button class="btn ${nok ? 'bad' : 'sec'}" data-act="ans" data-f="st" data-v="nok">${isCheck ? 'Nein' : 'Nicht OK'}</button></div>`
     + (nok && !isCheck && !step.photo ? fotos(0, 'Foto vom Befund (optional)') : '');
-  const rechts = nok ? `<div class="followup"><div class="h">${step.critical ? 'Dieser Punkt entscheidet: Gerät gilt als nicht bestanden' : 'Auffälligkeit notieren'}</div>
+  const rechts = nok ? `<div class="followup"><div class="h">${kritisch(step, a) ? 'Dieser Punkt entscheidet: Gerät gilt als nicht bestanden' : 'Auffälligkeit notieren'}</div>
       ${step.reasons ? chipsField('Was ist los?', step.reasons, 'reason', a.reason, 'ans') : ''}
       <label class="field">Notiz${step.reasons ? ' (optional, bei „Sonstiges“ Pflicht)' : ' (Pflicht)'}<input class="inp" data-bind="ans.note" value="${esc(a.note)}" placeholder="kurz und knapp"></label></div>` : '';
   return `${head}<div class="sb ${nok ? 'nok' : ''}"><div class="stack">${links}</div>${rechts}</div>`;
@@ -965,12 +967,14 @@ function ceCard(c, d, locked) {
 // Geräteseite, wenn das Ergebnis direkt gesetzt wurde: Grund, Notiz, Foto und CE-Texte statt Checkliste
 function direktBody(c, d, locked) {
   const e = d.direkt, fail = e.st === 'fail', dis = locked ? 'disabled' : '';
-  const st = stepsFor(c, d), gr = [...new Set([...st.filter(s => s.critical), ...st.filter(s => !s.critical)].flatMap(s => s.reasons || []))].filter(x => x !== 'Sonstiges');
+  // Nur Gründe, die zum Ergebnis passen: bei „Mit Hinweis“ keine, mit denen das Gerät durchfällt, bei „Nicht bestanden“ keine, mit denen es besteht
+  const st = stepsFor(c, d), mild = st.flatMap(s => [...(s.nurHinweis || []), ...(s.id === 'sn' && !s.critical ? s.reasons || [] : [])]), alle = [...new Set([...st.filter(s => s.critical), ...st.filter(s => !s.critical)].flatMap(s => s.reasons || []))].filter(x => x !== 'Sonstiges');
+  const hart = st.filter(s => s.critical).flatMap(s => s.reasons || []).filter(x => !mild.includes(x)), gr = alle.filter(x => x === e.reason || !(fail ? mild : hart).includes(x));
   const kopf = `<div class="card stack"><div class="row"><div class="grow"><h2>${esc(d.typ || 'ohne Typ')}</h2><div class="small muted">${[d.linie, caseTxt(c, d)].filter(Boolean).map(esc).join(' · ')}</div></div>${locked ? '' : `<button class="btn sec kl" data-act="direktWeg" data-id="${d.id}">Zurücknehmen</button><button class="trash" data-act="delDev" aria-label="Gerät löschen">${ICON.trash}</button>`}</div>
     <div class="erg">${['ok', 'note', 'fail'].map(k => `<button class="gr ${e.st === k ? PILLE[k][0] : ''}" ${dis} data-act="direkt" data-id="${d.id}" data-st="${k}">${ICON[PILLE[k][1]]}${PILLE[k][2]}</button>`).join('')}</div></div>`;
   if (e.st === 'ok') return `<div class="two">${kopf}<div class="card row"><span class="dot ok">${ICON.check}</span><b class="grow">Bestanden · ${fmtDT(e.at)}</b></div></div>`;
   const befund = `<div class="card stack"><h2>${fail ? 'Was ist los?' : 'Welcher Hinweis?'}</h2><div class="chips eng">${[...gr, 'Sonstiges'].map(x => `<button class="chip ${e.reason === x ? 'on' : ''}" ${dis} data-act="direktGrund" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div>
-    <label class="field">Notiz${e.reason && e.reason !== 'Sonstiges' ? ' (optional)' : ''}<input class="inp" data-bind="dev.direkt.note" value="${esc(e.note)}" ${dis} placeholder="kurz und knapp"></label></div>`;
+    <label class="field notiz">Notiz${e.reason && e.reason !== 'Sonstiges' ? ' (optional)' : ''}<input class="inp" data-bind="dev.direkt.note" value="${esc(e.note)}" ${dis} placeholder="kurz und knapp"></label></div>`;
   const foto = `<div class="card stack foto"><h2>Foto${fail ? ' vom Befund' : ''} (optional)</h2>${photoGrid(d.photos, 0, 'dev', locked)}</div>`;
   return `<div class="two dir"><div class="spalte">${kopf}${befund}</div><div class="spalte">${foto}${fail && flowOf(c, d) ? ceCard(c, d, locked) : ''}</div></div>`;
 }
@@ -1870,7 +1874,7 @@ async function renderPdf(c, pageRef) {
     const yr = y; metaRow(d, rx, rw); y = yr - 20; page.drawLine({ start: { x: rx, y }, end: { x: rx + rw, y }, thickness: .6, color: C.l }); y -= 14;
     const cw = rw / 2;
     steps.forEach((s, i) => { const a = d.ans[s.id] || {}; const x = rx + (i % 2) * cw, yy = y - Math.floor(i / 2) * 12.5;
-      const ic = s.type === 'parts' ? 'ok' : a.st === 'nok' ? (s.critical || (needsPassQ(c, d) && d.pass === 'nein') ? 'fail' : 'note') : 'ok';
+      const ic = s.type === 'parts' ? 'ok' : a.st === 'nok' ? (kritisch(s, a) || (needsPassQ(c, d) && d.pass === 'nein') ? 'fail' : 'note') : 'ok';
       icon(ic, x, yy - 2, 8); T(s.q.split(' (')[0], x + 12, yy, { s: 8, b: a.st === 'nok', max: cw - 16 }); });
     const fy = top - h + 10; const fh = fLines.length * 11 + 10;
     R(rx, fy, rw, fh, C.s); R(rx, fy, 3, fh, st === 'fail' ? C.red : st === 'note' ? C.y : C.k);
