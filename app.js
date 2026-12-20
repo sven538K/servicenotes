@@ -2,7 +2,8 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.19.0';
+const APP_VERSION = '0.19.1';
+const CSV_AN = false;   // Geräteliste als CSV teilen: abgeschaltet, bis geklärt ist, ob das erlaubt ist
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -1131,10 +1132,10 @@ V.done = () => {
       ${c.art === 'pmi' ? '' : L`<div class="field">Sprache des Berichts<div class="yn">${Object.entries(SPRACHEN).map(([k, n]) => `<button class="btn ${k === repLang(c) ? 'ok' : 'sec'}" data-act="repSprache" data-k="${k}" aria-pressed="${k === repLang(c)}">${n}</button>`).join('')}</div></div>`}</div>
     ${c.art === 'pmi' ? '' : ueCard(c)}
     ${bk.dirtySince ? L`<div class="card stack late-o"><h2>Einsatz sichern</h2><div class="small muted">Dieser Stand liegt bisher nur auf dem ${hier()}. Am besten jetzt gleich sichern.</div><button class="btn sec" data-act="backup">Alles sichern (eine Datei)</button></div>` : ''}</div>
-    <div class="card stack"><h2>${mitFlow ? 'CE-Übertragung' : 'Geräteliste'}</h2>
+    <div class="card stack"><h2>${mitFlow || !CSV_AN ? 'CE-Übertragung' : 'Geräteliste'}</h2>
       ${Object.entries(byFlow).map(([f, list]) => L`<div class="row"><b class="grow mono">${esc(f)}</b><span class="badge ${f.includes('failed') || f.includes('defective') ? 'b-def' : 'b-ok'}">${nOf(list.length, 'Gerät', 'Geräte')}</span></div>`).join('')}
       <div class="small muted">${mitFlow ? L`Die Geräte jagst du über den passenden Flow.${fails.length ? ' Die Texte zum Abtippen stehen unter „CE-Texte“.' : ''}` : L`Für ${ARTEN[c.art].name} gibt es keinen Flow. Das trägst du selbst in CE ein.`}</div>
-      <button class="btn sec" data-act="csv">Liste als CSV (Excel) teilen</button></div></div>`,
+      ${CSV_AN ? L`<button class="btn sec" data-act="csv">Liste als CSV (Excel) teilen</button>` : ''}</div></div>`,
     ce: () => pg('ce', fails.map((d, i) => L`<div class="card stack need"><div class="row"><div class="grow"><h2>${esc(d.child || 'ohne Case')}</h2><div class="small muted">SN ${esc(d.sn)} · ${esc(d.typ || '')}</div></div>${mitFlow ? L`<span class="badge b-def">${esc(flowOf(c, d))}</span>` : ''}</div>
       ${copyField('Description of Problem', d.ce?.desc || '–', 'cd' + i)}${copyField('Cause of Problem', d.ce?.cause || '–', 'cc' + i)}${copyField('Solution of Problem', d.ce?.sol || '–', 'cs' + i)}</div>`).join(''), 'cols')
   };
@@ -1595,7 +1596,7 @@ const ACT = {
     render(); toast('Sicherung gemacht');
   },
   async pdf() { try { const blob = await inSprache(repLang(cur()), () => buildPdf(cur())); await shareFile(blob, pdfName(cur()), 'application/pdf'); } catch (e) { console.error(e); alert(tr('PDF-Fehler: ') + tr(e.message)); } },
-  async csv() { const c = cur(); await shareFile(new Blob([buildCsv(c)], { type: 'text/csv' }), `CE_${(c.parent || 'Einsatz').replace(/[^\w-]/g, '_')}.csv`, 'text/csv'); },
+  async csv() { if (!CSV_AN) return; const c = cur(); await shareFile(new Blob([buildCsv(c)], { type: 'text/csv' }), `CE_${(c.parent || 'Einsatz').replace(/[^\w-]/g, '_')}.csv`, 'text/csv'); },
   async copy(ds, b) {
     const txt = document.getElementById(ds.target)?.textContent || '';
     try { await navigator.clipboard.writeText(txt); b.innerHTML = ICON.check + tr(' Kopiert'); setTimeout(() => b.innerHTML = ICON.copy + tr(' Kopieren'), 1800); }
