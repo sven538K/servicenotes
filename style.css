@@ -351,3 +351,80 @@ button.rb.vor{border-top-left-radius:0;border-bottom-left-radius:0;margin-left:0
 .kopt b{flex:1;min-width:0} .kopt span{flex:none;max-width:55%;color:#565656;font-size:16px;text-align:right}
 /* Liste der Gerätetypen liegt über dem Dialog, Maße setzt typWahl() */
 .kliste.fest{right:auto} .kliste.fest .kopt{min-height:48px}
+
+/* Knopf als Karte oder Zeile */
+button.card{border:0;width:100%;text-align:left;color:var(--text)} button.st{border:0;border-bottom:1px solid var(--line);background:none;width:100%;text-align:left;padding-inline:0;cursor:pointer;color:var(--text)}
+.case b{overflow-wrap:anywhere}
+.stack.eng{gap:8px} .dot.leer_{background:var(--chip);color:#3A3A3A}
+.hinweisbox{background:var(--accentbg);border-radius:var(--rs);padding:8px 8px 8px 14px}
+.anz{min-width:26px;text-align:center} .zz{border-bottom:1px solid var(--line);padding:6px 0}
+.part b{overflow-wrap:anywhere} .part .gr{height:44px}
+.klein{width:56px;height:56px;border-radius:var(--rs);object-fit:cover;flex:none;display:block} .klein.leer2{display:grid;place-items:center;background:var(--soft);color:#8A8A8A}
+.txt{white-space:pre-wrap;overflow-wrap:anywhere} .fsel{width:200px;flex:none} .gepackt .main{color:var(--muted)} .gepackt .main b{text-decoration:line-through}
+.side .mehr{display:none} .btn.links{justify-content:flex-start}
+.halb2{flex:1 1 0!important;min-height:0;display:flex;flex-direction:column;gap:var(--g2)}
+.rep .gl{padding-block:4px}
+
+/* PMI: links die Abschnitte, rechts die Prüfpunkte */
+.pmi{flex:1 1 0!important;min-height:0;display:grid;grid-template-columns:230px minmax(0,1fr);gap:var(--g2)} .pmi-w{display:none} .pmi>.card{grid-area:auto;min-height:0;height:100%} .pmi>.gl{display:flex;flex-direction:column} .pmi-k{padding-block:6px}
+.pmi-l .st{min-height:50px} .pmi-l .dot{font-size:12px} .pmi-l .st .main>div{white-space:normal;line-height:1.2;font-size:15px}
+.pp-l{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px} .pp-l>.breit{grid-column:1/-1} .pp-l>.breit:not(.field){border-bottom:1px solid var(--line);padding-bottom:14px}
+.pp.breit:not(.field){display:flex;flex-direction:column;gap:8px} .pp-k{display:flex;align-items:center;gap:12px} .pp-v{display:flex;gap:8px;flex:none} .pp-v .inp{width:92px}
+.pp-r{display:flex;gap:8px;align-items:center} .pp-r .eck{width:44px;min-height:44px} .pmi-r{flex:1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px} .pmi-r .gr{padding:0 4px}
+.gr.na{background:var(--dark);border-color:transparent;color:#fff} .pp>.btn.kl{align-self:flex-start}
+.photos.klein_{grid-template-columns:repeat(auto-fill,minmax(96px,1fr))!important}
+@media (orientation:landscape) and (min-width:900px){ .halb2{display:grid;grid-template-columns:340px minmax(0,1fr);align-items:start} .halb2>.pg{height:100%;grid-template-columns:minmax(0,1fr)} .pmi{grid-template-columns:290px minmax(0,1fr)} .pmi-l .st{min-height:44px} }
+
+/* Aussparung an der Seite (iPhone quer, iPhone Duo außen): Inhalt weicht aus, Flächen gehen bis an den Rand */
+:root{--safe-l:env(safe-area-inset-left,0px);--safe-r:env(safe-area-inset-right,0px)}
+.top{padding-left:calc(var(--pad) + var(--safe-l));padding-right:calc(var(--pad) + var(--safe-r))}
+.bar{padding-left:calc(var(--pad) + var(--safe-l));padding-right:calc(var(--pad) + var(--safe-r))}
+.wrap{padding-right:calc(var(--pad) + var(--safe-r))} #app>.wrap{padding-left:calc(var(--pad) + var(--safe-l))}
+.side{width:calc(74px + var(--safe-l));padding-left:var(--safe-l)}
+#modal{padding-left:calc(16px + var(--safe-l));padding-right:calc(16px + var(--safe-r))}
+
+/* iPhone (alle Größen, hoch und quer) und iPhone Duo außen: Die Seite scrollt als Ganzes, weil nicht alles auf einen Blick passt */
+@media (max-width:600px),(max-height:500px){
+  :root{--pad:12px;--g2:12px;--r:16px;--top-h:calc(var(--safe-top) + 52px)}
+  .top{padding-top:var(--safe-top);gap:8px} .top .brand img{height:18px} .top .title{font-size:15px} .top .left{gap:0} .top .back{min-width:24px;font-size:26px;text-align:left;line-height:1} .top .back span{display:none} .top .net span{display:none}
+  h1{font-size:24px} h2{font-size:18px}
+  .fill,.voll,.neben,.haelften,.geraet,.zseite,.halb2,.pmi{flex:0 0 auto!important;min-height:0} .pg{flex:0 0 auto!important;min-height:0;overflow:visible}
+  .neben>.fill{min-height:0} .haelften{grid-template-rows:auto} .geraet{grid-template-rows:auto} .zseite{overflow:visible} .zseite .pg.cols{height:auto}
+  .pg .lbl.sechead{position:static} .leer{min-height:180px}
+  .side [data-view=archiv],.side [data-view=kunden],.side [data-view=werkzeug],.side [data-view=settings],.side .ver{display:none} .side .mehr{display:flex}
+  .pg.devs,.voll .pg.devs{grid-template-columns:minmax(0,1fr)} .pmi{display:flex;flex-direction:column} .pmi-w{display:block} .pmi-l{display:none}
+  .bar{min-height:0;padding-top:8px;padding-bottom:calc(8px + var(--safe-bot));gap:8px;flex-wrap:wrap} .bar .btn{padding-inline:14px} .bar .hint{font-size:14px}
+  .fsel{width:150px} #modal .sheet{padding:16px}
+}
+/* hochkant: Menü unten statt links */
+@media (max-width:600px) and (orientation:portrait){
+  .shell{flex-direction:column-reverse}
+  .side{width:100%;flex-direction:row;border-right:0;border-top:1px solid var(--line);padding:0 var(--safe-r) var(--safe-bot) var(--safe-l)}
+  .side button{flex:1 1 0;min-width:0;min-height:54px;border-left:0;border-top:3px solid transparent;padding:0 2px 3px} .side button.on{border-top-color:var(--accent)}
+  .shell>.wrap{padding-left:calc(var(--pad) + var(--safe-l))}
+  .tabs button{font-size:14px;padding:0 3px} .bar .hint,.bar .missing{flex:1 1 100%} .bar .btn{flex:1 1 auto}
+  .yn .btn{white-space:normal;line-height:1.2} .erg{grid-template-columns:minmax(0,1fr)} .pp-l{grid-template-columns:minmax(0,1fr)} .pp-k{align-items:flex-start;flex-direction:column} .pp-v,.pp-v .field{width:100%;flex:1} .pp-v .inp{width:100%}
+  .pmi>.card{height:auto} .filter>.row:first-child{flex-wrap:wrap} .filter>.row:first-child>.search{flex:1 1 100%} .filter>.row:first-child>.btn{flex:1 1 auto} .step-now .row{flex-wrap:wrap} .step-now .row>h2.grow{flex:1 1 200px}
+  .suchzeile{flex-wrap:wrap} .suchzeile .fsel{width:auto;flex:1} .suchzeile .grow{flex:1 1 100%}
+}
+/* quer: flach, darum niedriger */
+@media (max-height:500px) and (orientation:landscape){
+  :root{--top-h:calc(var(--safe-top) + 44px)} .side button{min-height:48px;font-size:10px} .side svg{width:20px;height:20px} .side{padding-block:2px}
+  #modal .sheet{max-width:640px} .two,.form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start} .pg.cols{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .zseite,.halb2,.neben,.geraet{display:flex;flex-direction:column} .haelften{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+/* iPhone Duo innen quer: breit, aber flach */
+@media (orientation:landscape) and (min-width:900px) and (min-height:501px) and (max-height:700px){ .side button{min-height:50px} }
+/* Lange Beschriftungen brechen um, statt abgeschnitten zu werden */
+h1,h2{overflow-wrap:anywhere} .wrap-r>h2.grow{flex:1 1 220px}
+.grid2 .btn,.grid3 .btn,.yn .btn,.stack>.btn{white-space:normal;line-height:1.2} .erg .gr,.pmi-r .gr{white-space:normal;line-height:1.1;font-size:14px}
+.pmi>.card{overflow:hidden}
+@media (max-width:600px),(max-height:500px){ .pmi>.card{height:auto;overflow:visible} .erg .gr{height:auto;min-height:44px} }
+@media (max-width:360px){ .yn .btn{padding:0 4px;font-size:15px} .yn .btn svg{display:none} }
+@media (max-width:600px),(max-height:500px){ .pmi>.pmi-l{display:none} }
+@media (max-height:500px) and (orientation:landscape){ .erg{grid-template-columns:minmax(0,1fr)} }
+@media (max-width:700px) and (max-height:500px) and (orientation:landscape){ .yn{gap:6px} .yn .btn{padding:0 3px;font-size:13px} .yn .btn svg{display:none} }
+@media (max-width:360px){ .pp-r{flex-wrap:wrap} .pmi-r{flex:1 1 100%} .pp-r .eck{flex:1} }
+.pmi-r{grid-template-columns:1fr 1fr 1fr 1.45fr} .pmi-r .gr{font-size:14px}
+@media (orientation:landscape) and (min-width:900px) and (max-width:1000px){ .pg.devs,.voll .pg.devs{grid-template-columns:repeat(2,minmax(0,1fr))} }
+@media (max-width:360px){ .tabs button{font-size:13px;padding:0 1px} }

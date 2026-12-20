@@ -1,7 +1,7 @@
 // ServiceNotes – Offline-Cache. Bei jedem Update VERSION erhöhen.
-const VERSION = 'sn-v0.14.4';
+const VERSION = 'sn-v0.15.0';
 const FILES = [
-  './', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
+  './', 'index.html', 'style.css', 'app.js', 'wissen.js', 'pmi.js', 'manifest.webmanifest',
   'lib/pdf-lib.min.js', 'lib/jszip.min.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'
 ];

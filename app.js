@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.14.4';
+const APP_VERSION = '0.15.0';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -51,6 +51,10 @@ const ICON = {
   hin: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v9"/><path d="M12 19v.1"/></svg>',
   warn: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 3l10 18H2z"/><path d="M12 10v5"/><path d="M12 18v.5"/></svg>',
   box: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/></svg>',
+  stift: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l1-4L16 5l3 3L8 19z"/></svg>',
+  mehr: '<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
+  book: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6c-2-1.500-5-2-8-2v14c3 0 6 .5 8 2 2-1.500 5-2 8-2V4c-3 0-6 .5-8 2zM12 6v14"/></svg>',
+  tool: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.500 6.500a4 4 0 0 1 5-3l-2.500 2.500 1 2 2 1 2.500-2.500a4 4 0 0 1-5.500 4.500L8 20a2.100 2.100 0 0 1-3-3l9-9z" transform="translate(-1.500 0)"/></svg>',
   copy: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>'
 };
 function toast(msg) { document.querySelector('.toast')?.remove(); const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2800); }
@@ -120,8 +124,13 @@ const ARTEN = {
   w: { name: 'Wartung', geraete: true, bericht: 'Wartungsbericht', next: 'Nächste Wartung' },
   k: { name: 'Kalibrierung', geraete: true, bericht: 'Kalibrierbericht', next: 'Nächste Kalibrierung', flow: { pass: 'Device_calibration_done', fail: 'Device_calibration_failed' } },
   ibn: { name: 'Inbetriebnahme', bericht: 'Inbetriebnahme', next: 'Nächste Kalibrierung', flow: { pass: 'Device_commissioning', fail: 'Device_seen_defective' } },
-  rep: { name: 'Reparatur', bericht: 'Reparatur', next: 'Nächste Kalibrierung' }
+  rep: { name: 'Reparatur', bericht: 'Reparatur', next: 'Nächste Kalibrierung' },
+  pmi: { name: 'PMI', bericht: 'Preventive Maintenance Inspection', next: 'Nächste PMI' }
 };
+// Reparatur (wissen.js) und PMI (pmi.js) haben statt Schritten eine eigene Seite. Beide Bausteine liefern missing, started, st, finding, body, foot
+const eigene_ = (c, d) => c.art === 'pmi' ? PMI : istRep(c, d) ? REP : null;
+// PMI gibt es nur, wenn die Checklisten-Datei sie enthält
+const artWaehlbar = (k, c) => k !== 'pmi' || !!CHECKLIST.pmi?.length || c?.art === 'pmi';
 const mitFam = c => !!ARTEN[c.art].geraete;
 // Nur Wartung: ohne Kalibrier-Schritte. Nur Kalibrierung: ohne Teile. Feinere Trennung über "nur": "w" | "k" in der Checklisten-Datei.
 const KAL_STEPS = ['kal', 'zert', 'aufkleber'];
@@ -172,7 +181,7 @@ const saveReise = () => save(cur(), true, 'reiseAt');
    die App lädt nichts hoch. bk = { at: letzte Sicherung, cases, photos, dirtySince: erste Änderung danach } */
 // Stand eines Einsatzes: Reisezeiten haben einen eigenen Zeitstempel, damit sie die Dokument-ID des Berichts nicht ändern
 const stand = c => Math.max(c?.updatedAt || 0, c?.reiseAt || 0);
-const BK_FORMAT = 'servicenotes-sicherung', BK_VERSION = 2, BK_REMIND_MS = 24 * 3600e3;
+const BK_FORMAT = 'servicenotes-sicherung', BK_VERSION = 3, BK_REMIND_MS = 24 * 3600e3;
 let bk = (() => { try { return JSON.parse(localStorage.getItem('sn-backup') || '{}') || {}; } catch { return {}; } })();
 const saveBk = () => localStorage.setItem('sn-backup', JSON.stringify(bk));
 function markDirty() { if (!bk.dirtySince) { bk.dirtySince = Date.now(); saveBk(); } }
@@ -191,18 +200,18 @@ function bkCard() {
   const st = bk.dirtySince ? '<span class="badge b-rep">Änderungen nicht gesichert</span>' : bk.at ? '<span class="badge b-ok">✓ alles gesichert</span>' : '';
   return `<div class="card stack"><div class="row"><div class="lbl grow" style="margin:0">Datensicherung</div>${st}</div>
     <div class="small">${bk.at ? `Letzte Sicherung: <b>${fmtDT(bk.at)}</b> · ${nOf(bk.cases, 'Einsatz', 'Einsätze')}, ${nOf(bk.photos, 'Foto', 'Fotos')}` : 'Noch keine Sicherung gemacht.'}</div>
-    <button class="btn sec" data-act="backup" ${cases.length || eigene.length ? '' : 'disabled'}>Alles sichern (eine Datei)</button>
+    <button class="btn sec" data-act="backup" ${cases.length || eigene.length || wissenDa() ? '' : 'disabled'}>Alles sichern (eine Datei)</button>
     <label class="btn sec">Sicherung einspielen (.zip)<input type="file" accept=".zip,application/zip" data-restore hidden></label>
     <div class="small muted">Enthält Kundendaten und Fotos, also nur privat ablegen. Eine Kopie auf einem zweiten Gerät hilft auch, wenn das iPad weg ist.</div></div>`;
 }
 async function buildBackup() {
   const at = Date.now(), list = clone(cases), ids = new Set(list.map(c => c.id));
-  const photos = (await DB.all('photos')).filter(p => ids.has(p.caseId)); const have = new Set(photos.map(p => p.id));
-  const missing = [...photoRefs(list)].filter(id => !have.has(id)).length;
+  const photos = (await DB.all('photos')).filter(p => ids.has(p.caseId) || p.caseId === 'wissen'); const have = new Set(photos.map(p => p.id));
+  const missing = [...photoRefs(list), ...photoRefs(wissen)].filter(id => !have.has(id)).length;
   let intervals = {}; try { intervals = JSON.parse(localStorage.getItem('sn-intervals') || '{}'); } catch { }
   const zip = new JSZip();
   zip.file('sicherung.json', JSON.stringify({ format: BK_FORMAT, version: BK_VERSION, app: APP_VERSION, at, cases: list,
-    photos: photos.map(({ id, ts, label, caseId }) => ({ id, ts, label, caseId })), settings, intervals, kunden: eigene, checklist: CHECKLIST.demo ? null : CHECKLIST }), { compression: 'DEFLATE' });
+    photos: photos.map(({ id, ts, label, caseId }) => ({ id, ts, label, caseId })), settings, intervals, kunden: eigene, wissen, checklist: CHECKLIST.demo ? null : CHECKLIST }), { compression: 'DEFLATE' });
   for (const p of photos) zip.file(`fotos/${p.id}.jpg`, await p.blob.arrayBuffer());   // JPEG ist schon komprimiert
   const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/zip' });
   return { blob, at, cases: list.length, photos: photos.length, missing };
@@ -214,7 +223,7 @@ async function readBackup(file) {
   if (j.format !== BK_FORMAT || !Array.isArray(j.cases) || !Array.isArray(j.photos)) throw new Error('Das ist keine ServiceNotes-Sicherung.');
   if (j.version > BK_VERSION) throw new Error('Die Sicherung stammt aus einer neueren App-Version. Bitte erst die App aktualisieren.');
   const okId = x => typeof x === 'string' && /^[\w-]+$/.test(x);
-  if (!j.cases.every(c => okId(c.id) && (c.v !== 2 || (ARTEN[c.art] && Array.isArray(c.devices) && c.devices.every(d => okId(d.id))))) || !j.photos.every(p => okId(p.id)) || ![...photoRefs(j.cases)].every(okId)) throw new Error('Die Sicherung enthält ungültige Daten.');
+  if (!j.cases.every(c => okId(c.id) && (c.v !== 2 || (ARTEN[c.art] && Array.isArray(c.devices) && c.devices.every(d => okId(d.id))))) || !j.photos.every(p => okId(p.id)) || ![...photoRefs(j.cases), ...photoRefs(j.wissen || {})].every(okId) || !WIS_LISTEN.every(k => (j.wissen?.[k] || []).every(x => okId(x?.id)))) throw new Error('Die Sicherung enthält ungültige Daten.');
   return { zip, j };
 }
 // Was passiert beim Einspielen? Es gewinnt immer der neuere Stand, gelöscht wird nie etwas.
@@ -225,14 +234,15 @@ function planRestore(j) {
   const keep = new Set(plan.behalten.map(c => c.id));
   const kOk = k => k && typeof k.kunde === 'string' && k.kunde.trim() && typeof k.id === 'string';
   plan.kunden = (Array.isArray(j.kunden) ? j.kunden : []).filter(k => kOk(k) && !((eigene.find(e => e.id === k.id)?.createdAt || 0) >= (+k.createdAt || 1)));
-  plan.photos = j.photos.filter(p => !photoMeta.has(p.id) && !keep.has(p.caseId));
+  plan.wissen = wissenPlan(j.wissen); const wf = photoRefs(plan.wissen);
+  plan.photos = j.photos.filter(p => !photoMeta.has(p.id) && (p.caseId === 'wissen' ? wf.has(p.id) : !keep.has(p.caseId)));
   return plan;
 }
 async function applyRestore({ zip, j }, plan) {
   const photos = []; let missing = 0;
   for (const m of plan.photos) { const f = zip.file(`fotos/${m.id}.jpg`); if (!f) { missing++; continue; }
     photos.push({ id: m.id, ts: m.ts, label: m.label, caseId: m.caseId, blob: new Blob([await f.async('arraybuffer')], { type: 'image/jpeg' }) }); }
-  const wasEmpty = !cases.length && !eigene.length, put = [...plan.neu, ...plan.ersetzt];
+  const wasEmpty = !cases.length && !eigene.length && !wissenDa(), put = [...plan.neu, ...plan.ersetzt];
   await DB.putAll(put, photos);
   photos.forEach(p => { photoURL.set(p.id, URL.createObjectURL(p.blob)); photoMeta.set(p.id, { ts: p.ts, label: p.label }); });
   cases = [...cases.filter(c => !put.some(n => n.id === c.id)), ...put];
@@ -241,13 +251,14 @@ async function applyRestore({ zip, j }, plan) {
     eigene = [...eigene.filter(e => !plan.kunden.some(k => k.id === e.id)), ...plan.kunden.map(k => ({ id: k.id, eigen: true, createdAt: +k.createdAt || 1, kunde: k.kunde, adr: { str: x(k.adr?.str), plz: x(k.adr?.plz), ort: x(k.adr?.ort) }, land: x(k.land), kontakt: p(k.kontakt), resp: p(k.resp) }))];
     saveEigene();
   }
+  wissenEinspielen(plan.wissen, j.wissen);
   // Einstellungen nur ergänzen, nichts auf diesem Gerät überschreiben
   ['name', 'firma'].forEach(k => { if (!settings[k] && j.settings?.[k]) settings[k] = String(j.settings[k]); });
   localStorage.setItem('sn-settings', JSON.stringify(settings));
   let iv = {}; try { iv = JSON.parse(localStorage.getItem('sn-intervals') || '{}'); } catch { }
   localStorage.setItem('sn-intervals', JSON.stringify({ ...(j.intervals || {}), ...iv }));
   if (CHECKLIST.demo && j.checklist?.format === 'servicenotes-checklisten' && j.checklist.fallback?.steps) { CHECKLIST = j.checklist; localStorage.setItem('sn-checklist', JSON.stringify(CHECKLIST)); }
-  if (wasEmpty) { bk = { at: j.at, cases: j.cases.length, photos: j.photos.length }; saveBk(); } else if (put.length || plan.kunden.length) markDirty();
+  if (wasEmpty) { bk = { at: j.at, cases: j.cases.length, photos: j.photos.length }; saveBk(); } else if (put.length || plan.kunden.length || plan.wissen.n) markDirty();
   return missing;
 }
 function busy(text) { const m = $('#modal'); m.onclick = null; m.innerHTML = `<div class="sheet"><h2>${esc(text)}</h2><div class="small muted">Bitte kurz warten und die App offen lassen.</div></div>`; m.hidden = false; return () => { m.hidden = true; }; }
@@ -262,6 +273,7 @@ function familyOf(c, typ) {
 const normTyp = s => String(s || '').toUpperCase().replace(/\s+/g, '');
 function famObj(c, id) { return (c.checklist.families || []).find(f => f.id === id) || c.checklist.fallback; }
 function stepsFor(c, d) {
+  if (eigene_(c, d)) return [];
   if (c.art === 'rep') return c.checklist.repair.steps;
   if (c.art === 'ibn') return c.checklist.commissioning.steps;
   // Schritte mit onlyTyp gelten nur für bestimmte Varianten (z. B. Antriebsrad nur bei CENTERWAVE 1200/1600)
@@ -289,17 +301,17 @@ function stepMissing(step, a) {
   }
   return m;
 }
-const partsOf = (c, d) => stepsFor(c, d).filter(s => s.type === 'parts').flatMap(s => d.ans[s.id]?.st === 'ok' ? (d.ans[s.id].parts || []) : []);
+const partsOf = (c, d) => eigene_(c, d) ? eigene_(c, d).teile(d) : stepsFor(c, d).filter(s => s.type === 'parts').flatMap(s => d.ans[s.id]?.st === 'ok' ? (d.ans[s.id].parts || []) : []);
 const partsTxt = list => list.map(p => `${p.name}${p.qty > 1 ? ' ×' + p.qty : ''}`).join(', ');
 // Laser, Lump, Centerview, Capacitance, Spark: Ergebnis direkt in der Geräteliste antippen (Wunsch Sven 19.12.2026).
 // d.direkt = { st: 'ok'|'note'|'fail', at, reason, note }, Fotos liegen in d.photos. Alle anderen Geräte laufen über die Checkliste.
 const direktArt = (c, d) => mitFam(c) && /LASER|LUMP|CENTERVIEW|CAPACITANCE|SPARK/i.test(famObj(c, d.fam)?.name || '');
-const stepsDone = (c, d) => !!d.direkt || stepsFor(c, d).every(s => d.ans[s.id]?.doneAt);
-const anyNok = (c, d) => d.direkt ? d.direkt.st !== 'ok' : stepsFor(c, d).some(s => d.ans[s.id]?.st === 'nok');
+const stepsDone = (c, d) => eigene_(c, d) ? !eigene_(c, d).missing(c, d).length : !!d.direkt || stepsFor(c, d).every(s => d.ans[s.id]?.doneAt);
+const anyNok = (c, d) => eigene_(c, d) ? eigene_(c, d).st(c, d) !== 'ok' : d.direkt ? d.direkt.st !== 'ok' : stepsFor(c, d).some(s => d.ans[s.id]?.st === 'nok');
 // `nurHinweis` am Schritt: Gründe, mit denen das Gerät trotz entscheidendem Schritt bestehen kann (z. B. Werte an der Anzeige abgelesen)
-const kritisch = (s, a) => !!s.critical && !(a?.reason && s.nurHinweis?.includes(a.reason));
-const critNok = (c, d) => d.direkt ? d.direkt.st === 'fail' : stepsFor(c, d).some(s => d.ans[s.id]?.st === 'nok' && kritisch(s, d.ans[s.id]));
-const needsPassQ = (c, d) => !d.direkt && stepsDone(c, d) && anyNok(c, d) && !critNok(c, d);
+const kritisch = (s, a) => !!s.critical && !s.nurHinweis?.includes(a?.reason || 'Sonstiges');
+const critNok = (c, d) => eigene_(c, d) ? eigene_(c, d).st(c, d) === 'fail' : d.direkt ? d.direkt.st === 'fail' : stepsFor(c, d).some(s => d.ans[s.id]?.st === 'nok' && kritisch(s, d.ans[s.id]));
+const needsPassQ = (c, d) => !eigene_(c, d) && !d.direkt && stepsDone(c, d) && anyNok(c, d) && !critNok(c, d);
 function devFail(c, d) { return critNok(c, d) || (needsPassQ(c, d) && d.pass === 'nein'); }
 // Wartung und Reparatur haben keinen Flow, die trägt der Techniker selbst in CE ein
 const flowOf = (c, d) => ARTEN[c.art].flow?.[devFail(c, d) ? 'fail' : 'pass'] || '';
@@ -314,6 +326,7 @@ function direktMissing(c, d) {
   return m;
 }
 function devDone(c, d) {
+  if (eigene_(c, d)) return stepsDone(c, d);
   if (d.direkt) return !direktMissing(c, d).length;
   if (!stepsDone(c, d)) return false;
   if (needsPassQ(c, d) && !d.pass) return false;
@@ -321,14 +334,17 @@ function devDone(c, d) {
   return true;
 }
 const caseTxt = (c, d) => d.child && d.child === c.parent ? 'Parent-Case ' + d.child : d.child;
-const devStarted = (c, d) => !!d.direkt || stepsFor(c, d).some(s => d.ans[s.id]?.st);
+const devStarted = (c, d) => eigene_(c, d) ? eigene_(c, d).started(d) : !!d.direkt || stepsFor(c, d).some(s => d.ans[s.id]?.st);
 function devStatus(c, d) {
   if (!devDone(c, d)) return devStarted(c, d) ? 'run' : 'open';
   if (devFail(c, d)) return 'fail';
   return anyNok(c, d) ? 'note' : 'ok';
 }
 const STATUS = { ok: ['Bestanden', 'b-ok'], note: ['Mit Hinweis', 'b-rep'], fail: ['Nicht bestanden', 'b-def'], open: ['Offen', 'b-open'], run: ['In Arbeit', 'b-run'] };
-const badge = st => `<span class="badge ${STATUS[st][1]}">${STATUS[st][0]}</span>`;
+// Reparaturen „laufen wieder“, sie „bestehen“ nicht
+const REP_STATUS = { ok: 'Läuft wieder', note: 'Läuft eingeschränkt', fail: 'Nicht behoben' };
+const stName = (c, st) => c?.art === 'rep' && REP_STATUS[st] || STATUS[st][0];
+const badge = (st, c) => `<span class="badge ${STATUS[st][1]}">${stName(c, st)}</span>`;
 const tv = t => t ? (t.korr ?? t.t) : null;
 // Beginn der Arbeit beim Kunden (times = Zeiterfassung bis v0.4, nur noch für alte Einsätze)
 const startOf = c => c.startedAt || tv(c.times?.ankunft) || tv(c.times?.beginn) || null;
@@ -508,7 +524,7 @@ const intervalFor = (c, d) => d.interval ?? c.intervals?.bySn?.[d.sn] ?? famInte
 // Nach dem Wiederöffnen behält ein korrigierter Schritt seine ursprüngliche Zeit, sonst verschiebt sich die nächste Prüfung
 const fertigAt = a => cur().wieder && a.war || Date.now();
 const geprueft = d => lastDone(d) ? fmtD(lastDone(d)) : '–';
-const lastDone = d => Math.max(0, d.direkt?.at || 0, ...Object.values(d.ans).map(a => a.doneAt || 0));
+const lastDone = d => Math.max(0, d.direkt?.at || 0, d.rep?.at || 0, d.pmi?.at || 0, ...Object.values(d.ans).map(a => a.doneAt || 0));
 function nextDue(c, d) { const b = new Date(lastDone(d) || startOf(c) || Date.now()); b.setDate(1); b.setMonth(b.getMonth() + intervalFor(c, d)); return `${pad(b.getMonth() + 1)}/${b.getFullYear()}`; }
 const dueText = (c, d) => devStatus(c, d) === 'fail' ? 'nach Reparatur' : nextDue(c, d);   // nicht bestanden: kein Datum, das „in Ordnung bis“ vortäuscht
 const IV_OPTS = [1, 3, 6, 12, 18, 24, 36];
@@ -553,7 +569,7 @@ function ueSentence(c) {
 }
 
 /* ------------------------------------------------------------ Fotos */
-async function addPhoto(file, label) {
+async function addPhoto(file, label, caseId = ui.caseId) {
   const ts = Date.now();
   const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(file); });
   const sc = Math.min(1, 1600 / Math.max(img.width, img.height));
@@ -565,7 +581,7 @@ async function addPhoto(file, label) {
   g.fillStyle = '#fff'; g.fillText(txt, fs * 0.6, cv.height - fs * 0.6);
   const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.8));
   const id = uid();
-  await DB.put('photos', { id, blob, ts, label, caseId: ui.caseId });
+  await DB.put('photos', { id, blob, ts, label, caseId });
   photoURL.set(id, URL.createObjectURL(blob)); photoMeta.set(id, { ts, label });
   return id;
 }
@@ -595,13 +611,19 @@ function ctxObj(ctx) {
   if (ctx === 'nachher') return c.zustand.nachher;
   if (ctx === 'ans') return stepAns();
   if (ctx === 'dev') return curDev();
+  if (ctx === 'rep') return repOf(curDev());
+  if (ctx === 'edit') return ui.edit?.o;
+  if (ctx === 'pmi') return pmiOf(curDev());
+  if (ctx.startsWith('pmi:')) { const a = pmiOf(curDev()).a; return a[ctx.slice(4)] = a[ctx.slice(4)] || {}; }
   return null;
 }
 
 /* ------------------------------------------------------------ Views */
 // Hauptseiten haben links das Menü, Einsatz-Seiten einen Zurück-Knopf (zurück zur zuletzt benutzten Hauptseite)
-const TABS = { home: ['Übersicht', 'plan'], erledigt: ['Erledigt', 'done'], archiv: ['Archiv', 'box'], zeiten: ['Zeiten', 'clock'], kunden: ['Kunden', 'people'], settings: ['Einstellungen', 'gear'] };
-const topbar = (title, back) => `<header class="top"><div class="left">${back ? `<button class="back" data-act="go" data-view="${back === 'home' ? ui.tab : back}">‹ Zurück</button>` : ''}<div class="title">${esc(title)}</div></div><div class="brand">${logo()}</div>${netz()}</header>`;
+const TABS = { home: ['Übersicht', 'plan'], erledigt: ['Erledigt', 'done'], archiv: ['Archiv', 'box'], zeiten: ['Zeiten', 'clock'], kunden: ['Kunden', 'people'], wissen: ['Wissen', 'book'], werkzeug: ['Werkzeug', 'tool'], settings: ['Einstellungen', 'gear'] };
+// Auf dem iPhone passen nicht alle Menüpunkte hin: diese stehen dort unter „Mehr“
+const MEHR = ['archiv', 'kunden', 'werkzeug', 'settings'];
+const topbar = (title, back) => `<header class="top"><div class="left">${back ? `<button class="back" data-act="go" data-view="${back === 'home' ? ui.tab : back}" aria-label="Zurück">‹<span> Zurück</span></button>` : ''}<div class="title">${esc(title)}</div></div><div class="brand">${logo()}</div>${netz()}</header>`;
 // Reiter innerhalb einer Seite. list = [[Schlüssel, Name]], act bekommt data-k
 const tabs = (act, list, on) => `<nav class="tabs">${list.map(([k, n]) => `<button class="${k === on ? 'on' : ''}" data-act="${act}" data-k="${k}">${n}</button>`).join('')}</nav>`;
 // Liste, die den freien Platz füllt und nur scrollt, wenn nicht alles passt. render() merkt sich die Stelle.
@@ -609,7 +631,7 @@ const pg = (key, items, cls = '', show = '') => `<div class="pg ${cls}" data-pg=
 // Firmenlogo (optional) steckt in der privaten Checklisten-Datei, nie im öffentlichen Code. Nur Anzeige in der App, nicht im Bericht.
 const logo = () => /^data:image\/(png|jpeg);base64,[\w+/=]+$/.test(CHECKLIST.logo || '') ? `<img src="${CHECKLIST.logo}" alt="${esc(CHECKLIST.name)}">` : '';
 const netz = () => `<div class="net ${navigator.onLine ? 'on' : ''}"><i></i><span>${navigator.onLine ? 'Online' : 'Offline'}</span></div>`;
-const shell = html => topbar('ServiceNotes') + `<div class="shell"><nav class="side">${Object.entries(TABS).map(([k, [n, i]]) => `<button class="${ui.tab === k ? 'on' : ''}" data-act="go" data-view="${k}">${ICON[i]}<span>${n}</span></button>`).join('')}<div class="ver">v${APP_VERSION}</div></nav><main class="wrap">${html}</main></div>`;
+const shell = html => topbar('ServiceNotes') + `<div class="shell"><nav class="side">${Object.entries(TABS).map(([k, [n, i]]) => `<button class="${ui.tab === k ? 'on' : ''}" data-act="go" data-view="${k}">${ICON[i]}<span>${n}</span></button>`).join('')}<button class="mehr ${MEHR.includes(ui.tab) ? 'on' : ''}" data-act="mehr">${ICON.mehr}<span>Mehr</span></button><div class="ver">v${APP_VERSION}</div></nav><main class="wrap">${html}</main></div>`;
 const V = {};
 
 function caseCard(c) {
@@ -632,7 +654,7 @@ V.home = () => {
   plan.forEach(c => { const w = c.woche && c.woche < now ? now : c.woche; const k = !w ? 'Ohne Termin' : terminEnde(c) < today() ? 'Termin vorbei, noch nicht gestartet' : (w === now ? 'Diese Woche · ' : w === addDays(now, 7) ? 'Nächste Woche · ' : '') + kwLabel(w); groups.set(k, [...(groups.get(k) || []), c]); });
   return shell(`<div class="row"><div class="grow"><h1>Übersicht</h1><div class="small muted">Heute ${fmtD(Date.now())} · ${kwName(now)}</div></div><button class="btn pri" data-act="newCase">+ Neuer Einsatz</button></div>
     ${CHECKLIST.demo ? `<div class="lockinfo warnbox">${ICON.warn}<span>Es ist nur die <b>Demo-Checkliste</b> aktiv. Importiere deine Checklisten-Datei in den Einstellungen.</span></div>` : ''}
-    ${bkBanner()}
+    ${bkBanner()}${pruefBanner()}
     ${run.length || plan.length || old.length ? pg('home', (run.length ? secHead('In Bearbeitung') + run.map(caseCard).join('') : '')
       + [...groups].map(([k, l]) => secHead(esc(k), k.startsWith('Termin') ? 'late' : '') + l.map(caseCard).join('')).join('') + old.map(caseCard).join('') + (run.length || plan.length ? '<div class="small muted tipp">Zum Löschen lange auf einen Einsatz drücken.</div>' : ''), 'cols')
     : leer('plan', 'Nichts geplant')}`);
@@ -777,7 +799,7 @@ function caseForm(c) {
   return `<div class="form"><div class="card stack">
     <div class="grid2">${t('parent', 'Parent-Case-Nr. (Pflicht)', c.parent || CAS, '', CASFELD)}
       <div class="field">Geplant für<button class="inp pick" id="nc-termin" data-act="pickTermin" data-von="${esc(c.von)}" data-bis="${esc(c.bis)}" data-woche="${esc(c.woche)}">${terminFeld(c)}</button></div></div>
-    <div class="field">Einsatzart<div class="chips" id="nc-art">${Object.entries(ARTEN).map(([k, a]) => `<button class="chip ${k === (c.art || 'wk') ? 'on' : ''}" data-act="pickArt" data-k="${k}">${a.name}</button>`).join('')}</div></div></div>
+    <div class="field">Einsatzart<div class="chips" id="nc-art">${Object.entries(ARTEN).filter(([k]) => artWaehlbar(k, c)).map(([k, a]) => `<button class="chip ${k === (c.art || 'wk') ? 'on' : ''}" data-act="pickArt" data-k="${k}">${a.name}</button>`).join('')}</div></div></div>
   <div class="card stack"><div class="lbl">Kunde</div>
     <div class="kwahl">${t('kunde', 'Firma', c.kunde, '', 'data-kunde')}<div class="kliste" hidden></div></div>
     ${t('str', 'Straße und Hausnummer', adr.str)}
@@ -857,10 +879,10 @@ const CT = {};
 const PILLE = { ok: ['ok', 'check', 'Bestanden'], note: ['hin', 'hin', 'Mit Hinweis'], fail: ['nok', 'x', 'Nicht bestanden'] };
 function ergebnis(c, d, locked) {
   const p = (cls, html, act = 'openDev') => `<button class="gr ${cls}" data-act="${act}" data-id="${d.id}">${html}</button>`;
-  if (devDone(c, d)) { const st = devStatus(c, d), [cls, ic, n] = PILLE[st]; return p(cls, `${ICON[ic]}${n}`, d.direkt?.st === 'ok' && !locked ? 'direktWeg' : 'openDev'); }
-  if (d.direkt) return p(PILLE[d.direkt.st][0], `${ICON[PILLE[d.direkt.st][1]]}Angaben fehlen`);
+  if (devDone(c, d)) { const st = devStatus(c, d), [cls, ic, n] = PILLE[st]; return p(cls, `${ICON[ic]}${c.art === 'rep' ? stName(c, st) : n}`, d.direkt?.st === 'ok' && !eigene_(c, d) && !locked ? 'direktWeg' : 'openDev'); }
+  if (d.direkt && !eigene_(c, d)) return p(PILLE[d.direkt.st][0], `${ICON[PILLE[d.direkt.st][1]]}Angaben fehlen`);
   if (devStarted(c, d)) return p('', 'In Arbeit ›');
-  if (!direktArt(c, d) || locked) return p('', locked ? 'Offen' : 'Checkliste ›');
+  if (!direktArt(c, d) || locked) return p('', locked ? 'Offen' : eigene_(c, d) ? `${ARTEN[c.art].name} ›` : 'Checkliste ›');
   return `<div class="q">${[['ok', 'Bestanden'], ['note', 'Bestanden mit Hinweis'], ['fail', 'Nicht bestanden']].map(([st, n]) => `<button class="qb ${PILLE[st][0]}" data-act="direkt" data-id="${d.id}" data-st="${st}" aria-label="${n}">${ICON[PILLE[st][1]]}</button>`).join('')}</div>`;
 }
 // Geräte, die Suche und Filter gerade zeigen
@@ -894,7 +916,7 @@ CT.dev = c => {
     return head + groups[k].map(d => {
       const sel = ui.selected.has(d.id);
       return `<div class="dev">${ui.selecting ? `<button class="cb ${sel ? 'on' : ''}" data-act="sel" data-id="${d.id}" aria-label="auswählen">${sel ? ICON.check : ''}</button>` : ''}
-        <div class="main" data-act="openDev" data-id="${d.id}"><div class="sn">${esc(d.sn)}</div><div class="meta">${[d.typ || 'ohne Typ', d.linie].filter(Boolean).map(esc).join(' · ')}</div></div>${ui.selecting ? badge(devStatus(c, d)) : ergebnis(c, d, locked)}</div>`;
+        <div class="main" data-act="openDev" data-id="${d.id}"><div class="sn">${esc(d.sn)}</div><div class="meta">${[d.typ || 'ohne Typ', d.linie].filter(Boolean).map(esc).join(' · ')}</div></div>${ui.selecting ? badge(devStatus(c, d), c) : ergebnis(c, d, locked)}</div>`;
     }).join('');
   }).join('');
   // Was gerade dran ist, steht vor (hochkant) bzw. neben (quer) der Geräteliste
@@ -907,8 +929,8 @@ CT.dev = c => {
       ${pg('dev', rows || '<div class="muted small">Keine Treffer.</div>', 'devs')}`}</div></div>`;
 };
 CT.fotos = c => `<div class="haelften">${zustandCard(c, 'vorher', 'ph-vorher')}${alleFertig(c) || zustandOk(c.zustand.nachher) ? zustandCard(c, 'nachher', 'ph-nachher') : `<div class="card stack"><h2>Kundenzustand nachher</h2><div class="lockinfo">${ICON.lock}<span>Kommt, sobald alle Geräte erledigt sind.</span></div></div>`}</div>`;
-CT.info = c => `<div class="two"><div class="card stack"><div class="row"><h2 class="grow">${esc(c.kunde || c.parent || 'Kunde noch offen')}</h2>${c.closed?.at ? '' : '<button class="btn sec" data-act="go" data-view="edit">Bearbeiten</button>'}</div>
-    <dl class="daten">${[['Adresse', [...addrLines(c), c.land].filter(Boolean).join(', ')], ['Einsatzart', ARTEN[c.art].name], ['Parent-Case', c.parent], ['Geplant für', terminTxt(c)]].map(([l, v]) => `<div><dt>${l}</dt><dd>${esc(v || '–')}</dd></div>`).join('')}</dl></div>
+CT.info = c => `<div class="two"><div class="spalte"><div class="card stack"><div class="row"><h2 class="grow">${esc(c.kunde || c.parent || 'Kunde noch offen')}</h2>${c.closed?.at ? '' : '<button class="btn sec" data-act="go" data-view="edit">Bearbeiten</button>'}</div>
+    <dl class="daten">${[['Adresse', [...addrLines(c), c.land].filter(Boolean).join(', ')], ['Einsatzart', ARTEN[c.art].name], ['Parent-Case', c.parent], ['Geplant für', terminTxt(c)]].map(([l, v]) => `<div><dt>${l}</dt><dd>${esc(v || '–')}</dd></div>`).join('')}</dl></div>${packKarte(c)}</div>
   <div class="card stack"><h2>Ansprechpartner</h2>${kontaktHtml(c) || '<div class="small muted">Noch niemand eingetragen.</div>'}</div></div>`;
 
 const caseBar = c => {
@@ -942,7 +964,7 @@ function stepBody(c, d, step, idx, a) {
   const ohne = !!a.noPhoto?.on, fotos = (need, label) => `<div class="field">${label}${ohne && !(a.photos || []).length ? '' : photoGrid(a.photos, ohne ? 0 : need, 'ans', false)}</div>${(a.photos || []).length < need || ohne ? noPhotoBox(a.noPhoto, 'ans') : ''}`;
   const links = (step.photo ? fotos(step.photo, 'Pflichtfoto') : '') + `<div class="yn"><button class="btn ${a.st === 'ok' ? 'ok' : 'sec'}" data-act="ans" data-f="st" data-v="ok">${isCheck ? 'Ja, erledigt' : 'OK'}</button><button class="btn ${nok ? 'bad' : 'sec'}" data-act="ans" data-f="st" data-v="nok">${isCheck ? 'Nein' : 'Nicht OK'}</button></div>`
     + (nok && !isCheck && !step.photo ? fotos(0, 'Foto vom Befund (optional)') : '');
-  const rechts = nok ? `<div class="followup"><div class="h">${kritisch(step, a) ? 'Dieser Punkt entscheidet: Gerät gilt als nicht bestanden' : 'Auffälligkeit notieren'}</div>
+  const rechts = nok ? `<div class="followup"><div class="h">${kritisch(step, a) && (a.reason || !step.nurHinweis) ? 'Dieser Punkt entscheidet: Gerät gilt als nicht bestanden' : 'Auffälligkeit notieren'}</div>
       ${step.reasons ? chipsField('Was ist los?', step.reasons, 'reason', a.reason, 'ans') : ''}
       <label class="field">Notiz${step.reasons ? ' (optional, bei „Sonstiges“ Pflicht)' : ' (Pflicht)'}<input class="inp" data-bind="ans.note" value="${esc(a.note)}" placeholder="kurz und knapp"></label></div>` : '';
   return `${head}<div class="sb ${nok ? 'nok' : ''}"><div class="stack">${links}</div>${rechts}</div>`;
@@ -993,6 +1015,7 @@ V.device = () => {
   const fam = mitFam(c) ? famObj(c, d.fam).name : ARTEN[c.art].name;
   const nextPhotoStep = idx === -1 ? -1 : steps.findIndex((s, i) => i >= idx && !d.ans[s.id]?.doneAt && ((s.photo && (d.ans[s.id]?.photos || []).length < s.photo && !d.ans[s.id]?.noPhoto?.on) || s.type === 'parts'));
   const allOkLabel = nextPhotoStep === idx ? '' : nextPhotoStep > idx ? `Alles OK bis Schritt ${nextPhotoStep + 1} (${steps[nextPhotoStep].type === 'parts' ? 'Teile' : 'Foto'})` : 'Alles OK';
+  const eig = eigene_(c, d), tippN = tippsFuer(famJetzt(d.typ), d.rep?.problem).length;
   const liste = steps.map((s, i) => {
     const a = d.ans[s.id] || {};
     if (a.doneAt) return `<div class="st done"><span class="dot ${a.st === 'nok' ? 'bad' : 'ok'}">${a.st === 'nok' ? '!' : ICON.check}</span><div class="main"><div>${i + 1} · ${esc(s.q)}</div><div class="small muted">${fmtT(a.doneAt)} · ${esc(stepSummary(s, a))}${(a.photos || []).length ? ` · ${nOf(a.photos.length, 'Foto', 'Fotos')}` : ''}${a.noPhoto?.on ? ' · Foto nicht möglich' : ''}</div></div>${!locked && (c.wieder || i === lastDone) ? `<button class="btn sec kl" data-act="undoStep" data-id="${s.id}">${c.wieder ? 'Ändern' : 'Zurück'}</button>` : ''}</div>`;
@@ -1010,7 +1033,7 @@ V.device = () => {
     if ((!needsPassQ(c, d) || d.pass) && devFail(c, d) && flowOf(c, d)) mitte += ceCard(c, d, locked);
     if (!mitte) mitte = `<div class="card row"><span class="dot ok">${ICON.check}</span><b class="grow">Alle Schritte erledigt</b></div>`;
     const nextOpen = c.devices.find(x => !devDone(c, x) && x.id !== d.id);
-    bar = devDone(c, d) ? `<div class="hint row">${badge(devStatus(c, d))}<span class="small muted">${flowOf(c, d) ? `Flow in CE: <b>${esc(flowOf(c, d))}</b>` : ''}</span></div><button class="btn sec" data-act="go" data-view="case">Zur Geräteliste</button>${nextOpen ? `<button class="btn pri" data-act="openDev" data-id="${nextOpen.id}">Nächstes Gerät</button>` : ''}`
+    bar = devDone(c, d) ? `<div class="hint row">${badge(devStatus(c, d), c)}<span class="small muted">${flowOf(c, d) ? `Flow in CE: <b>${esc(flowOf(c, d))}</b>` : ''}</span></div><button class="btn sec" data-act="go" data-view="case">Zur Geräteliste</button>${nextOpen ? `<button class="btn pri" data-act="openDev" data-id="${nextOpen.id}">Nächstes Gerät</button>` : ''}`
       : `<span class="hint bad">${ICON.warn} ${needsPassQ(c, d) && !d.pass ? 'Bestanden: Ja oder Nein' : 'Noch die drei CE-Texte ausfüllen'}</span>`;
   }
   const check = `<div class="geraet ${idx !== -1 && d.ans[steps[idx].id]?.st === 'nok' ? 'fokus' : ''}"><div class="card stack gh"><div class="row"><div class="grow"><h2>${esc(d.sn)}</h2><div class="small muted">${[d.typ, d.linie, caseTxt(c, d)].filter(Boolean).map(esc).join(' · ')}</div></div><span class="badge b-run">${esc(fam)}</span>${locked ? '' : `<button class="trash" data-act="delDev" aria-label="Gerät löschen">${ICON.trash}</button>`}</div>
@@ -1022,8 +1045,8 @@ V.device = () => {
       ${d.linie ? `<div class="row"><span class="small muted grow">Umbenennen oder löschen gilt für alle Geräte dieser Linie.</span><button class="btn sec" data-act="editLinie">Linie bearbeiten</button></div>` : ''}`}</div>
     <div class="card stack"><h2>${ARTEN[c.art].next}</h2><div class="row"><b class="grow">${dueText(c, d)}</b>${ivSelect(intervalFor(c, d), locked)}</div><div class="small muted">Gilt nur für dieses Gerät und wird für den nächsten Einsatz gemerkt.</div></div></div>`;
   const fotos = `<div class="card stack fill"><div><h2>Weitere Fotos zum Gerät</h2><div class="small muted">Optional, erscheinen im Bericht.</div></div>${photoGrid(d.photos, 0, 'dev', locked, 'ph-dev')}</div>`;
-  return topbar(`SN ${d.sn}`.replace('SN SN', 'SN'), 'case') + `<main class="wrap">${tabs('dtab', [['check', d.direkt ? 'Ergebnis' : 'Checkliste'], ['fotos', `Fotos${(d.photos || []).length ? ` (${d.photos.length})` : ''}`], ['info', 'Linie &amp; Intervall']], ui.dtab)}
-    ${{ check: d.direkt ? direktBody(c, d, locked) : check, fotos, info }[ui.dtab]}</main>${d.direkt ? (locked ? '' : `<div class="bar">${direktFoot(c, d)}</div>`) : bar ? `<div class="bar">${bar}</div>` : ''}`;
+  return topbar(`SN ${d.sn}`.replace('SN SN', 'SN'), 'case') + `<main class="wrap">${tabs('dtab', [['check', eig ? ARTEN[c.art].name : d.direkt ? 'Ergebnis' : 'Checkliste'], ['fotos', `Fotos${(d.photos || []).length ? ` (${d.photos.length})` : ''}`], ['info', 'Linie &amp; Intervall'], ['tipps', `Tipps${tippN ? ` (${tippN})` : ''}`]], ui.dtab)}
+    ${{ check: eig ? eig.body(c, d, locked) : d.direkt ? direktBody(c, d, locked) : check, fotos, info, tipps: ui.dtab === 'tipps' ? tippSeite(d) : '' }[ui.dtab]}</main>${eig ? (locked || ui.dtab === 'tipps' ? '' : `<div class="bar">${eig.foot(c, d)}</div>`) : d.direkt ? (locked ? '' : `<div class="bar">${direktFoot(c, d)}</div>`) : bar ? `<div class="bar">${bar}</div>` : ''}`;
 };
 
 V.ue = () => {
@@ -1056,7 +1079,7 @@ V.sign = () => {
     <div><h1>Einsatz abschließen</h1><div class="muted small">Danach gibt es den Bericht. Wenn etwas nicht stimmt, kannst du den Einsatz wieder öffnen.</div></div>
     <div class="two"><div class="card stack"><div class="lbl">Zusammenfassung</div>
       <div class="grid3"><div class="val ok" style="outline:0"><b>${k.ok}</b><small>OK</small></div><div class="val" style="background:var(--warnbg)"><b style="color:var(--warnfg)">${k.note}</b><small>OK mit Hinweis</small></div><div class="val bad" style="outline:0"><b>${k.fail}</b><small>nicht bestanden</small></div></div></div>
-    ${ueCard(c)}</div>
+    ${c.art === 'pmi' ? '' : ueCard(c)}</div>
   </main>
   <div class="bar"><span class="hint muted">Danach: PDF${ARTEN[c.art].flow ? ' + CE-Übertragung' : ''}</span><button class="btn ok" data-act="doClose">Einsatz abschließen</button></div>`;
 };
@@ -1073,7 +1096,7 @@ V.done = () => {
   const R = {
     bericht: () => `<div class="two"><div class="spalte"><div class="card stack ok-o"><div class="row"><span class="dot ok">${ICON.check}</span><h2 class="grow">Abgeschlossen</h2><button class="btn sec" data-act="reopen">Wieder öffnen</button></div>
       <div class="small muted">Abgeschlossen am ${fmtDT(c.closed.at)} · ${k.ok} OK, ${k.note} mit Hinweis, ${k.fail} nicht bestanden</div><button class="btn pri" data-act="pdf">PDF-Bericht teilen / speichern</button></div>
-    ${ueCard(c)}
+    ${c.art === 'pmi' ? '' : ueCard(c)}
     ${bk.dirtySince ? `<div class="card stack late-o"><h2>Einsatz sichern</h2><div class="small muted">Dieser Stand liegt bisher nur auf dem iPad. Am besten jetzt gleich sichern.</div><button class="btn sec" data-act="backup">Alles sichern (eine Datei)</button></div>` : ''}</div>
     <div class="card stack"><h2>${mitFlow ? 'CE-Übertragung' : 'Geräteliste'}</h2>
       ${Object.entries(byFlow).map(([f, list]) => `<div class="row"><b class="grow mono">${esc(f)}</b><span class="badge ${f.includes('failed') || f.includes('defective') ? 'b-def' : 'b-ok'}">${list.length} Gerät${list.length === 1 ? '' : 'e'}</span></div>`).join('')}
@@ -1087,7 +1110,8 @@ V.done = () => {
 
 /* ------------------------------------------------------------ Render */
 function render() {
-  if (ui.view === 'kunde' ? !curKunde() : !TABS[ui.view] && ui.view !== 'newcase' && (!cur() || cur().v !== 2)) ui.view = ui.view === 'kunde' ? 'kunden' : 'home';
+  if (ui.view === 'kunde' ? !curKunde() : !TABS[ui.view] && !['newcase', 'editor', 'fall'].includes(ui.view) && (!cur() || cur().v !== 2)) ui.view = ui.view === 'kunde' ? 'kunden' : 'home';
+  if (ui.view === 'editor' && !ui.edit || ui.view === 'fall' && !ui.fall) ui.view = 'wissen';
   if (ui.view === 'edit' && cur().closed?.at) ui.view = 'case';
   if (TABS[ui.view]) ui.tab = ui.view;
   if (ui.view === 'device' && !curDev()) ui.view = 'case';
@@ -1202,6 +1226,10 @@ async function delDevices(list) {
   ui.ctab = 'dev'; go('case'); toast(list.length === 1 ? 'Gerät gelöscht' : `${list.length} Geräte gelöscht`);
 }
 const ACT = {
+  async mehr() {
+    const r = await modal(`<h2>Mehr</h2><div class="stack eng">${MEHR.map(k => `<button class="btn ${ui.tab === k ? 'pri' : 'sec'} links" data-m="${k}">${ICON[TABS[k][1]]}${TABS[k][0]}</button>`).join('')}</div><button class="btn sec" data-m="cancel">Schließen</button>`);
+    if (r) ACT.go({ view: r.action });
+  },
   ctab(ds) { ui.ctab = ds.k; go('case'); },
   dtab(ds) { ui.dtab = ds.k; render(); },
   rtab(ds) { ui.rtab = ds.k; render(); },
@@ -1241,7 +1269,10 @@ const ACT = {
     const r = await kalender(ds.von, ds.bis); if (!r) return;
     Object.assign(b.dataset, r, { woche: r.von ? monday(r.von) : '' }); b.innerHTML = terminFeld(r);
   },
-  go(ds) { if (ds.view === 'case' && ui.view === 'device') { ui.devId = null; ui.ctab = 'dev'; } if (TABS[ds.view]) ui.search = ''; go(ds.view); },
+  async go(ds) {
+    if (ui.edit && ui.view === 'editor' && !await editVerlassen()) return;
+    if (ds.view === 'case' && ui.view === 'device') { ui.devId = null; ui.ctab = 'dev'; } if (TABS[ds.view]) ui.search = ''; go(ds.view);
+  },
   open(ds) { ui.caseId = ds.id; ui.search = ''; ui.filter = 'alle'; ui.selecting = false; ui.selected.clear(); ui.ctab = 'dev'; ui.rtab = 'bericht'; go('case'); },
   async delOld(ds) { if (!confirm('Testeinsatz aus Version 0.1 löschen?')) return; for (const p of await DB.all('photos')) if (p.caseId === ds.id) await DB.del('photos', p.id); await DB.del('cases', ds.id); cases = cases.filter(x => x.id !== ds.id); render(); },
   pickArt(ds) { document.querySelectorAll('#nc-art .chip').forEach(b => b.classList.toggle('on', b.dataset.k === ds.k)); },
@@ -1265,6 +1296,7 @@ const ACT = {
       if (!r) return;
     }
     if ((f.kunde && !c.kunde) || (f.art === 'w') !== (c.art === 'w')) c.intervals = loadIntervals(f.kunde, f.art);
+    if (f.art === 'pmi') c.checklist.pmi ||= clone(CHECKLIST.pmi || []);
     if (artNeu) { delete c.ue.doneAt; delete c.ue.ersatzArt; c.devices.forEach(d => delete d.pass); }
     if (c.parent) c.devices.forEach(d => { if (d.child === c.parent) d.child = f.parent; });
     Object.assign(c, f); delete c.adresse; delete c.ap;
@@ -1452,6 +1484,7 @@ const ACT = {
   ceAdd(ds) { const d = curDev(); d.ce = d.ce || {}; d.ce[ds.k] = d.ce[ds.k] ? d.ce[ds.k].replace(/\s*$/, '') + (/[.!?]$/.test(d.ce[ds.k].trim()) ? ' ' : '. ') + ds.v : ds.v; save(); render(); },
   async delPhoto(ds) {
     if (!confirm('Foto löschen?')) return;
+    if (ds.ctx === 'edit') { const l = ui.edit.o.photos; l.splice(l.indexOf(ds.id), 1); ui.edit.dirty = true; render(); return; }   // endgültig erst beim Speichern
     const list = ctxObj(ds.ctx).photos; list.splice(list.indexOf(ds.id), 1); await DB.del('photos', ds.id); save(); render();
   },
   noPhoto(ds) { const o = ctxObj(ds.ctx); o.noPhoto = o.noPhoto?.on ? { on: false, reason: '' } : { on: true, reason: '' }; save(); render(); },
@@ -1532,9 +1565,12 @@ function setBind(path, value, el) {
   const [root, ...rest] = path.split('.');
   if (root === 'set') { settings[rest[0]] = value; localStorage.setItem('sn-settings', JSON.stringify(settings)); return; }
   if (root === 'search') { ui.search = value; const pos = el.selectionStart; render(); const i = document.querySelector('[data-bind=search]'); i.focus(); i.setSelectionRange(pos, pos); return; }
+  if (root === 'edit') { ui.edit.o[rest[0]] = value; ui.edit.dirty = true; editBar(); return; }
   let obj = root === 'ce' ? (curDev().ce = curDev().ce || {}) : ctxObj(root);
   rest.slice(0, -1).forEach(k => obj = obj[k] = obj[k] || {});
   obj[rest[rest.length - 1]] = value; save();
+  if (root === 'pmi') pmiGetippt(rest);
+  if (root === 'rep' || root === 'pmi') { stempeln(cur(), curDev()); const b = document.querySelector('.bar'), c = cur(), d = curDev(); if (b && d) b.innerHTML = eigene_(c, d).foot(c, d); return; }
   if (['dev', 'ce'].includes(root) && ui.view === 'device' && curDev()?.direkt) { const b = document.querySelector('.bar'); if (b) b.innerHTML = direktFoot(cur(), curDev()); }
   if (root === 'ans') {
     const s = curStep(); if (!s) return; const miss = stepMissing(s, stepAns());
@@ -1582,7 +1618,7 @@ document.addEventListener('input', e => { const el = e.target; if (el.dataset.bi
 document.addEventListener('change', async e => {
   const el = e.target;
   // Nach dem Tippen neu zeichnen, aber einen Tipp auf den nächsten Knopf vorher durchlassen
-  if (/^(vorher|nachher|ce)\./.test(el.dataset.bind || '')) { const v = ui.view; setTimeout(() => { ui.keep = ''; if (ui.view === v && !document.activeElement?.matches('input,textarea')) render(); }, 250); return; }
+  if (/^(vorher|nachher|ce|pmi)\./.test(el.dataset.bind || '')) { const v = ui.view; setTimeout(() => { ui.keep = ''; if (ui.view === v && !document.activeElement?.matches('input,textarea')) render(); }, 250); return; }
   if (el.dataset.kunde !== undefined) {
     const t = kundenListe().filter(k => k.kunde.trim().toLowerCase() === el.value.trim().toLowerCase()), k = t[0]; if (t.length !== 1) return; el.value = k.kunde;   // mehrere Orte: nur über die Liste
     const set = (id, v) => { const i = $('#nc-' + id); if (v && !i.value.trim()) i.value = v; };
@@ -1591,6 +1627,10 @@ document.addEventListener('change', async e => {
   if (el.dataset.iv !== undefined) {
     const c = cur(), d = curDev(); d.interval = +el.value; c.intervals = c.intervals || { def: 12, byFam: {} }; (c.intervals.bySn = c.intervals.bySn || {})[d.sn] = d.interval;
     saveIntervals(c, d); save(); render(); return;
+  }
+  if (el.dataset.photo === 'edit' && el.files?.[0]) {
+    const e2 = ui.edit; try { const id = await addPhoto(el.files[0], e2.o.titel || e2.o.name || 'Foto', 'wissen'); (e2.o.photos ||= []).push(id); e2.neu.push(id); e2.dirty = true; render(); } catch (err) { alert('Foto konnte nicht gespeichert werden: ' + err); }
+    return;
   }
   if (el.dataset.photo && el.files?.[0]) {
     const ctx = el.dataset.photo, d = curDev();
@@ -1619,6 +1659,7 @@ document.addEventListener('change', async e => {
         ${li(p.gleich.length, `${nOf(p.gleich.length, 'Einsatz ist', 'Einsätze sind')} schon auf demselben Stand`)}
         ${li(p.behalten.length, `${nOf(p.behalten.length, 'Einsatz bleibt', 'Einsätze bleiben')} wie auf dem Gerät (dort neuer)`)}
         ${li(p.kunden.length, `${nOf(p.kunden.length, 'angelegter Kunde wird', 'angelegte Kunden werden')} übernommen`)}
+        ${li(p.wissen.n, `${nOf(p.wissen.n, 'Eintrag', 'Einträge')} aus Wissen und Werkzeug`)}
         ${li(p.photos.length, `${nOf(p.photos.length, 'Foto wird', 'Fotos werden')} übernommen`)}</ul>
         <div class="small muted">Es wird nichts gelöscht.</div>
         <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok">Einspielen</button></div>`);
@@ -1691,7 +1732,7 @@ function buildCsv(c) {
 
 /* ------------------------------------------------------------ PDF (Design D: Deckblatt + Linien, Liste, Gerätekarten) */
 async function docId(c) {
-  const { reise, reiseAt, ...rest } = c;   // Reisezeiten gehören nicht zum Bericht
+  const { reise, reiseAt, pack, ...rest } = c;   // Reisezeiten und Packliste gehören nicht zum Bericht
   const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(rest)));
   return [...new Uint8Array(h)].slice(0, 6).map(b => b.toString(16).padStart(2, '0')).join('').toUpperCase().match(/.{4}/g).join('-');
 }
@@ -1701,9 +1742,10 @@ const isIssue = a => a?.st === 'nok' || a?.noPhoto?.on;
 function devPhotos(c, d) {
   const st = stepsFor(c, d); const issue = [], routine = [];
   st.forEach(s => { const a = d.ans[s.id]; (a?.photos || []).forEach(p => (isIssue(a) ? issue : routine).push(p)); });
-  return [...issue, ...routine, ...(d.photos || [])];
+  return [...issue, ...routine, ...(istRep(c, d) ? d.rep?.photos || [] : []), ...(d.photos || [])];
 }
 function devFinding(c, d) {
+  if (eigene_(c, d)) return eigene_(c, d).finding(c, d);
   if (d.direkt) {
     const { reason, note } = d.direkt, rec = reason && stepsFor(c, d).find(s => s.rec?.[reason])?.rec[reason];
     return [[reason, (note || '').trim()].filter(Boolean).join(' – '), rec && 'Empfehlung: ' + rec.replace(/\.$/, '')].filter(Boolean).join('. ');
@@ -1718,6 +1760,7 @@ const snTxt = d => /^SN/i.test(d.sn || '') ? d.sn : `SN ${d.sn || '–'}`;
 const needsBigCard = (c, d) => kleinerEinsatz(c) || devStatus(c, d) !== 'ok' || (mitFam(c) && famObj(c, d.fam)?.detail) || !mitFam(c);
 
 async function buildPdf(c) {
+  if (c.art === 'pmi') return buildPmiPdf(c);
   const pass1 = await renderPdf(c, null);          // Probelauf: ermittelt die Seitenzahlen der Gerätekarten
   return renderPdf(c, pass1.pageOf);
 }
@@ -1732,7 +1775,7 @@ async function renderPdf(c, pageRef) {
   const hex = h => rgb(parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255);
   const C = { k: hex('#111111'), y: hex('#FAB600'), g: hex('#565656'), l: hex('#E2E2E2'), s: hex('#F4F4F4'), red: hex('#C8102E'), w: hex('#FFFFFF'), mid: hex('#CFCFCF'), ph: hex('#D9D9D9') };
   const STC = { ok: C.k, note: C.y, fail: C.red };
-  const STL = { ok: 'Bestanden', note: 'Bestanden mit Hinweis', fail: 'Nicht bestanden' };
+  const rep = c.art === 'rep', STL = rep ? REP_STATUS : { ok: 'Bestanden', note: 'Bestanden mit Hinweis', fail: 'Nicht bestanden' };
   const pageOf = {}; let page, y;
   const dates = [...new Set([...(c.startedAt ? [c.startedAt] : [c.createdAt, tv(c.times.ankunft)]), c.closed?.tag || c.closed?.at].filter(Boolean).map(fmtD))];
   const dateStr = dates.length > 1 ? `${dates[0]} – ${dates[dates.length - 1]}` : dates[0];
@@ -1788,7 +1831,7 @@ async function renderPdf(c, pageRef) {
   newPage(SUB1);
   T(ARTEN[c.art].name, M, y - 24, { b: true, s: 25 }); y -= 40;
   T([c.kunde, dateStr].filter(Boolean).join(' · '), M, y - 2, { s: 10.5, c: C.g }); y -= 26;
-  const kp = [[devs.length, 'Geräte geprüft', null, C.k], [k.ok, 'Bestanden', 'ok', C.k], [k.note || 0, 'Mit Hinweis', 'note', C.y], [k.fail || 0, 'Nicht bestanden', 'fail', C.red]];
+  const kp = [[devs.length, rep ? devs.length === 1 ? 'Gerät' : 'Geräte' : 'Geräte geprüft', null, C.k], [k.ok, rep ? STL.ok : 'Bestanden', 'ok', C.k], [k.note || 0, rep ? STL.note : 'Mit Hinweis', 'note', C.y], [k.fail || 0, rep ? STL.fail : 'Nicht bestanden', 'fail', C.red]];
   const kw = (CW - 3 * 16) / 4;
   kp.forEach(([n, l, ic, col], i) => { const x = M + i * (kw + 16); R(x, y - 3, kw, 3, col); T(String(n || 0), x, y - 30, { b: true, s: 24 }); if (ic) icon(ic, x, y - 45, 8); T(l, x + (ic ? 12 : 0), y - 44, { s: 8.5, c: C.g }); });
   y -= 62;
@@ -1817,9 +1860,9 @@ async function renderPdf(c, pageRef) {
     R(M, y - h, CW, h, C.s); R(M, y - h, 4, h, STC[worst]);
     T(g.name, M + 12, y - 16, { b: true, s: FB.widthOfTextAtSize(pdfTxt(g.name), 10.5) > 112 ? 9 : 10.5, max: 114 });
     T(`${g.devs.length} ${g.devs.length === 1 ? 'Gerät' : 'Geräte'}`, M + 130, y - 16, { s: 9, c: C.g });
-    let x = M + 200; icon('ok', x, y - 17, 8.5); x += 13; x += T(`${cnt.ok} bestanden`, x, y - 16, { s: 9 }) + 14;
-    if (cnt.note) { icon('note', x, y - 17, 8.5); x += 13; x += T(`${cnt.note} mit Hinweis`, x, y - 16, { s: 9 }) + 14; }
-    if (cnt.fail) { icon('fail', x, y - 17, 8.5); x += 13; T(`${cnt.fail} nicht bestanden`, x, y - 16, { s: 9, b: true, c: C.red }); }
+    let x = M + 200; icon('ok', x, y - 17, 8.5); x += 13; x += T(`${cnt.ok} ${rep ? 'läuft wieder' : 'bestanden'}`, x, y - 16, { s: 9 }) + 14;
+    if (cnt.note) { icon('note', x, y - 17, 8.5); x += 13; x += T(`${cnt.note} ${rep ? 'eingeschränkt' : 'mit Hinweis'}`, x, y - 16, { s: 9 }) + 14; }
+    if (cnt.fail) { icon('fail', x, y - 17, 8.5); x += 13; T(`${cnt.fail} ${rep ? 'nicht behoben' : 'nicht bestanden'}`, x, y - 16, { s: 9, b: true, c: C.red }); }
     if (!probs.length) T('Alles in Ordnung', A4[0] - M - 10, y - 16, { right: true, s: 8.5, c: C.g });
     pl.forEach(([st, t, ref], i) => { const yy = y - 30 - i * 13; T('->', M + 130, yy, { s: 8, c: C.g }); T(t, M + 146, yy, { s: 8.5, b: true, c: st === 'fail' ? C.red : C.k, max: CW - 200 }); if (ref) T(ref.replace('S.', 'Details S.'), A4[0] - M - 10, yy, { right: true, s: 8, c: C.g }); });
     y -= h + 4;
@@ -1828,12 +1871,12 @@ async function renderPdf(c, pageRef) {
   const due = new Map(), heil = devs.filter(d => devStatus(c, d) !== 'fail'); heil.forEach(d => { const n = nextDue(c, d); const f = famObj(c, d.fam)?.name || d.typ || 'Geräte'; if (!due.has(n)) due.set(n, new Set()); due.get(n).add(f); });
   const dueSorted = [...due.entries()].sort((a, b) => { const v = s => { const [m, j] = s.split('/'); return +j * 12 + +m; }; return v(a[0]) - v(b[0]); });
   y -= 8; ensure(40, SUB1); T('NÄCHSTE PRÜFUNG', M, y - 8, { b: true, s: 7, c: C.g }); y -= 14;
-  const dueTxt = !heil.length ? 'Nach Reparatur' : dueSorted.length === 1 ? `Alle ${heil.length < devs.length ? 'bestandenen ' : ''}Geräte: ${dueSorted[0][0]}` : dueSorted.map(([n, fs]) => `${n}: ${[...fs].join(', ')}`).join('   ·   ');
+  const dueTxt = !heil.length ? 'Nach Reparatur' : dueSorted.length === 1 ? `Alle ${heil.length < devs.length ? rep ? 'reparierten ' : 'bestandenen ' : ''}Geräte: ${dueSorted[0][0]}` : dueSorted.map(([n, fs]) => `${n}: ${[...fs].join(', ')}`).join('   ·   ');
   wrap(dueTxt, FB, 10, CW).forEach(l => { ensure(14, SUB1); T(l, M, y - 10, { b: true, s: 10 }); y -= 14; }); y -= 10;
   // Handlungsbedarf
   const todo = ordered.filter(d => devStatus(c, d) !== 'ok');
   ensure(60, SUB1); sectionTitle('Handlungsbedarf & Empfehlungen');
-  if (!todo.length) { icon('ok', M, y - 10, 9); T(ueAn ? 'Keine Auffälligkeiten. Alle Geräte in funktionsfähigem Zustand übergeben.' : 'Keine Auffälligkeiten. Alle Geräte bestanden.', M + 16, y - 9, { s: 9 }); y -= 22; }
+  if (!todo.length) { icon('ok', M, y - 10, 9); T(ueAn && !rep ? 'Keine Auffälligkeiten. Alle Geräte in funktionsfähigem Zustand übergeben.' : rep ? 'Alles repariert, kein weiterer Handlungsbedarf.' : 'Keine Auffälligkeiten. Alle Geräte bestanden.', M + 16, y - 9, { s: 9 }); y -= 22; }
   for (const d of todo) {
     const st = devStatus(c, d); const lines = wrap(devFinding(c, d), F, 8.5, CW - 70); const h = 24 + lines.length * 11;
     ensure(h, SUB1); icon(st, M, y - 12, 10);
@@ -1858,7 +1901,7 @@ async function renderPdf(c, pageRef) {
     const checkRows = Math.ceil(steps.length / 2);
     const finding = st === 'ok' ? (ueAn ? 'Keine Auffälligkeiten. Gerät in funktionsfähigem Zustand übergeben.' : 'Keine Auffälligkeiten.') : devFinding(c, d);
     const pl = partsOf(c, d); const hasPartsStep = steps.some(s => s.type === 'parts');
-    const fLines = wrap((st === 'fail' ? 'Handlungsbedarf: ' : st === 'note' ? 'Hinweis: ' : '') + finding + (hasPartsStep ? '\nErsatz- und Wartungsteile: ' + (pl.length ? partsTxt(pl) : 'keine') : ''), F, 8.5, rw - 20);
+    const fLines = eigene_(c, d) ? wrap(REP.zeilen(d).join('\n'), F, 8.5, rw - 20) : wrap((st === 'fail' ? 'Handlungsbedarf: ' : st === 'note' ? 'Hinweis: ' : '') + finding + (hasPartsStep ? '\nErsatz- und Wartungsteile: ' + (pl.length ? partsTxt(pl) : 'keine') : ''), F, 8.5, rw - 20);
     const rightH = 26 + checkRows * 12.5 + 10 + fLines.length * 11 + 14;
     const leftH = photos.length ? (photos.length > 1 ? 110 + 6 + 66 + (photos.length > 3 ? 12 : 0) : 140) : 0;
     const h = 24 + 10 + Math.max(leftH, rightH) + 10;
@@ -1977,6 +2020,7 @@ async function updateSuchen() {
 
 /* ------------------------------------------------------------ Start */
 (async function init() {
+  if (document.readyState === 'loading') await new Promise(r => document.addEventListener('DOMContentLoaded', r));   // wissen.js und pmi.js laden danach
   try { await DB.open(); cases = await DB.all('cases'); await loadPhotos();
     // Sammel-Abschluss aus v0.9 gibt es nicht mehr: in offenen Einsätzen wird daraus ein direktes „Bestanden“
     cases.forEach(c => c.closed?.at || (c.devices || []).forEach(d => { if (d.bulk && !d.direkt && direktArt(c, d)) { d.direkt = { st: 'ok', at: d.bulk }; d.ans = {}; } delete d.bulk; }));
