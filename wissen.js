@@ -334,7 +334,9 @@ function pruefBanner() {
   const l = wissen.werkzeug.filter(w => w.bis && kalStand(w)[0] !== 'b-ok'); if (!l.length) return '';
   return `<div class="card row warnbox">${ICON.warn}<div class="grow"><b>Prüfmittel kalibrieren</b><div class="small">${l.slice(0, 3).map(w => `${esc(w.name)}: ${kalStand(w)[1].replace('Bis', 'bis').replace('Abgelaufen', 'abgelaufen')}`).join(' · ')}${l.length > 3 ? ` · und ${l.length - 3} weitere` : ''}</div></div><button class="btn warn" data-act="go" data-view="werkzeug">Ansehen</button></div>`;
 }
-const bildKlein = (w, icon = 'tool') => w.photos[0] && photoURL.get(w.photos[0]) ? `<img class="klein" src="${photoURL.get(w.photos[0])}" alt="">` : `<span class="klein leer2">${ICON[icon]}</span>`;
+// Eigenes Foto zuerst, sonst beim Werkzeug das gezeichnete Symbol (symbole.js)
+const symKlein = (name, icon = 'tool') => `<span class="klein leer2">${icon === 'tool' && werkSym(name) || ICON[icon]}</span>`;
+const bildKlein = (w, icon = 'tool') => w.photos[0] && photoURL.get(w.photos[0]) ? `<img class="klein" src="${photoURL.get(w.photos[0])}" alt="">` : symKlein(w.name, icon);
 const werkSort = l => [...l].sort((a, b) => a.name.localeCompare(b.name, 'de', { numeric: true }) || a.groesse.localeCompare(b.groesse, 'de', { numeric: true }));
 V.werkzeug = () => {
   const alle = wissen.werkzeug, l = werkSort(alle.filter(w => (!ui.wfam || !w.fams.length || w.fams.includes(ui.wfam)) && hit(w.name, w.groesse, w.notiz)));
@@ -371,12 +373,12 @@ V.katalog = () => {
   const k = ui.kat, p = k.p && KATALOG[k.p.m][k.p.i], kopf = (t, act) => `<header class="top"><div class="left"><button class="back" data-act="${act}" aria-label="Zurück">‹<span> Zurück</span></button><div class="title">${t}</div></div><div class="brand">${logo()}</div>${netz()}</header>`;
   if (p) {
     const m = k.p.m;
-    return kopf('Katalog', 'katZu') + `<main class="wrap"><div class="row wrap-r"><h2 class="grow">${esc(katName(m, p))}</h2><a class="btn sec" href="${esc(encodeURI(KAT_URL[m] + p[1]))}" target="_blank" rel="noopener">Fotos bei ${KAT_MARKE[m]}</a></div>
+    return kopf('Katalog', 'katZu') + `<main class="wrap"><div class="row kat-kopf">${symKlein(katName(m, p))}<h2 class="grow">${esc(katName(m, p))}</h2><a class="btn sec" href="${esc(encodeURI(KAT_URL[m] + p[1]))}" target="_blank" rel="noopener">Fotos bei ${KAT_MARKE[m]}</a></div>
       ${pg('kat-v', p[2].map((v, j) => `<button class="card case" data-act="katWahl" data-m="${m}" data-i="${k.p.i}" data-j="${j}"><div class="main"><b>${esc(v[1] || v[0])}</b>${v[1] ? `<div class="small muted">${esc(v[0])}</div>` : ''}</div>${katDrin(m, p, v) ? '<span class="badge b-ok">Schon dabei</span>' : ''}</button>`).join(''), 'cols')}</main>`;
   }
   const l = katSuche(ui.search, k.marke);
   return kopf('Katalog', 'katZu') + `<main class="wrap">${tabs('katMarke', [['', 'Alle'], ...Object.entries(KAT_MARKE)], k.marke)}${searchBox('Name, Größe oder Nummer')}
-    ${l.length ? pg('kat', l.slice(0, KAT_MAX).map(({ m, i, p, vs }) => `<button class="card case" data-act="${vs.length === 1 ? 'katWahl' : 'katAuf'}" data-m="${m}" data-i="${i}" data-j="${p[2].indexOf(vs[0])}"><div class="main"><b>${esc(katName(m, p))}</b><div class="small muted">${vs.length === 1 ? esc(katGroesse(vs[0])) : `${vs.length} Ausführungen`}</div></div>${vs.length === 1 && katDrin(m, p, vs[0]) ? '<span class="badge b-ok">Schon dabei</span>' : ''}</button>`).join('') + (l.length > KAT_MAX ? `<div class="small muted">${l.length - KAT_MAX} weitere, such genauer.</div>` : ''), 'cols') : leer('tool', 'Keine Treffer')}</main>`;
+    ${l.length ? pg('kat', l.slice(0, KAT_MAX).map(({ m, i, p, vs }) => `<button class="card case" data-act="${vs.length === 1 ? 'katWahl' : 'katAuf'}" data-m="${m}" data-i="${i}" data-j="${p[2].indexOf(vs[0])}">${symKlein(katName(m, p))}<div class="main"><b>${esc(katName(m, p))}</b><div class="small muted">${vs.length === 1 ? esc(katGroesse(vs[0])) : `${vs.length} Ausführungen`}</div></div>${vs.length === 1 && katDrin(m, p, vs[0]) ? '<span class="badge b-ok">Schon dabei</span>' : ''}</button>`).join('') + (l.length > KAT_MAX ? `<div class="small muted">${l.length - KAT_MAX} weitere, such genauer.</div>` : ''), 'cols') : leer('tool', 'Keine Treffer')}</main>`;
 };
 Object.assign(ACT, {
   kat() { ui.kat = { marke: '', p: null, fam: ui.wfam || '' }; ui.search = ''; go('katalog'); },
@@ -397,7 +399,7 @@ function packKarte(c) {
 V.pack = () => {
   const c = cur(), l = packListe(c), ab = c.pack?.ab || [], n = l.filter(w => ab.includes(w.id)).length, tag = terminEnde(c) > today() ? terminEnde(c) : today();
   return topbar('Packliste', 'case') + `<main class="wrap"><div class="row"><div class="grow"><h2>${esc(c.kunde || c.parent || 'Einsatz')}</h2><div class="small muted">${[ARTEN[c.art].name, ...packFams(c).map(famName)].map(esc).join(' · ')}</div></div><button class="btn sec" data-act="packDazu">+ Werkzeug</button></div>
-    ${l.length ? `<div class="card stack fill">${pg('pack', l.map(w => { const s = kalStand(w, tag), an = ab.includes(w.id); return `<div class="dev ${an ? 'gepackt' : ''}"><button class="cb ${an ? 'on' : ''}" data-act="packAb" data-id="${w.id}" aria-label="${esc(w.name)} eingepackt">${an ? ICON.check : ''}</button><div class="main" data-act="packAb" data-id="${w.id}"><b>${esc(w.name)}</b><div class="meta">${esc(w.groesse)}</div></div>${s && s[0] !== 'b-ok' ? `<span class="badge ${s[0]}">${s[1]}</span>` : ''}<button class="trash" data-act="packWeg" data-id="${w.id}" aria-label="${esc(w.name)} von dieser Liste nehmen">${ICON.x}</button></div>`; }).join(''), 'devs')}</div>` : leer('tool', 'Liste leer')}</main>
+    ${l.length ? `<div class="card stack fill">${pg('pack', l.map(w => { const s = kalStand(w, tag), an = ab.includes(w.id); return `<div class="dev ${an ? 'gepackt' : ''}"><button class="cb ${an ? 'on' : ''}" data-act="packAb" data-id="${w.id}" aria-label="${esc(w.name)} eingepackt">${an ? ICON.check : ''}</button>${bildKlein(w)}<div class="main" data-act="packAb" data-id="${w.id}"><b>${esc(w.name)}</b><div class="meta">${esc(w.groesse)}</div></div>${s && s[0] !== 'b-ok' ? `<span class="badge ${s[0]}">${s[1]}</span>` : ''}<button class="trash" data-act="packWeg" data-id="${w.id}" aria-label="${esc(w.name)} von dieser Liste nehmen">${ICON.x}</button></div>`; }).join(''), 'devs')}</div>` : leer('tool', 'Liste leer')}</main>
     <div class="bar"><span class="hint ${l.length && n === l.length ? 'ok' : ''}">${l.length ? n === l.length ? ICON.check + ' Alles eingepackt' : `${n} von ${l.length} eingepackt` : ''}</span>${n ? '<button class="btn sec" data-act="packLeer">Haken entfernen</button>' : ''}<button class="btn pri" data-act="go" data-view="case">Fertig</button></div>`;
 };
 Object.assign(ACT, {

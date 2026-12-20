@@ -362,6 +362,8 @@ button.card{border:0;width:100%;text-align:left;color:var(--text)} button.st{bor
 .anz{min-width:26px;text-align:center} .zz{border-bottom:1px solid var(--line);padding:6px 0}
 .part b{overflow-wrap:anywhere} .part .gr{height:44px}
 .klein{width:56px;height:56px;border-radius:var(--rs);object-fit:cover;flex:none;display:block} .klein.leer2{display:grid;place-items:center;background:var(--soft);color:#8A8A8A}
+.wsprite{position:absolute} .wsprite symbol{stroke-linejoin:round;stroke-linecap:round} .klein .wsym{width:50px;height:50px;display:block} .dev .klein{width:44px;height:44px} .dev .klein .wsym{width:38px;height:38px} .gepackt .klein{opacity:.45} .kat-kopf h2{min-width:0;overflow-wrap:anywhere}
+@media (max-width:600px){ .kat-kopf{flex-wrap:wrap} .kat-kopf h2{flex:1 1 0} .kat-kopf .btn{flex:1 1 100%} }
 .txt{white-space:pre-wrap;overflow-wrap:anywhere} .fsel{width:200px;flex:none} .gepackt .main{color:var(--muted)} .gepackt .main b{text-decoration:line-through}
 .side .mehr{display:none} .btn.links{justify-content:flex-start}
 .halb2{flex:1 1 0!important;min-height:0;display:flex;flex-direction:column;gap:var(--g2)}
