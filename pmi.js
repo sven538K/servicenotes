@@ -4,7 +4,7 @@
    k: 'rate' Bewertung · 'wert' Messwert mit Bewertung · 'text' · 'lang' mehrzeilig · 'datum' · 'wahl' (opts) · Abschnitt 'tab' freie Tabelle (cols: [{ id, q, opts }]) · 'fazit' Zusammenfassung aus allen NOK */
 'use strict';
 
-const PMI_R = { ok: ['OK', 'ok'], nok: ['NOK', 'nok'], na: ['N.A.', 'na'], nt: ['n. tested', 'na'] };
+const PMI_R = { ok: ['OK', 'ok'], nok: ['Not OK', 'nok'], na: ['N.A.', 'na'], nt: ['Not tested', 'na'] };
 const pmiDefs = c => c?.checklist?.pmi || [];
 const pmiDef = (c, d) => pmiDefs(c).find(p => p.id === d.pmi?.def) || pmiDefs(c).find(p => (p.fams || []).includes(d.fam));
 const pmiOf = d => { const p = d.pmi ||= {}; p.a ||= {}; p.tab ||= {}; return p; };
@@ -45,7 +45,7 @@ const PMI = {
   started: d => Object.values(d.pmi?.a || {}).some(a => a.st || a.n || a.photos?.length || (a.t && !a.vor)) || Object.values(d.pmi?.tab || {}).some(l => l.length),
   st: (c, d) => { const f = pmiPunkte(pmiDef(c, d)).find(p => p.freigabe); return f && pmiFreigabe(c, d) === f.opts?.[1] ? 'fail' : pmiNok(c, d).length ? 'note' : 'ok'; },
   teile: () => [],
-  finding: (c, d) => pmiNok(c, d).map(p => `${p.q}: ${ohnePunkt(d.pmi.a[p.id].n || 'NOK')}`).join('. '),
+  finding: (c, d) => pmiNok(c, d).map(p => `${p.q}: ${ohnePunkt(d.pmi.a[p.id].n || 'Not OK')}`).join('. '),
   body(c, d, locked) {
     const def = pmiDef(c, d);
     if (!def) return `<div class="card stack"><h2>Für ${esc(d.typ || 'diesen Typ')} gibt es noch keine PMI</h2>${locked ? '' : `<div class="chips">${pmiDefs(c).map(p => `<button class="chip" data-act="pmiDef" data-v="${esc(p.id)}">Wie ${esc(p.name)}</button>`).join('')}</div>`}</div>`;
@@ -58,7 +58,7 @@ const PMI = {
     const kopf = `<div class="row wrap-r"><h2 class="grow">${esc(s.nr)} ${esc(s.name)}</h2>${s.steht ? '<span class="badge b-rep">Nur bei Stillstand</span>' : ''}${rest > 1 ? `<button class="btn sec kl" data-act="pmiRest">${ICON.check} Rest OK</button>` : ''}</div>${s.hinweis ? `<div class="small muted">${esc(s.hinweis)}</div>` : ''}`;
     return `<div class="row wrap-r card pmi-k"><b>${esc(d.typ)}</b><span class="muted grow">${esc(snTxt(d))}</span>${locked ? '' : `<button class="trash" data-act="delDev" data-id="${d.id}" aria-label="Gerät löschen">${ICON.trash}</button>`}</div><div class="pmi"><label class="pmi-w"><select class="inp" data-wahl="ps" aria-label="Abschnitt">${S.map(x => opt(x.id, `${x.nr} ${x.name}${pmiOffen(c, d, x) ? ` (${pmiOffen(c, d, x)} offen)` : ''}`, s.id)).join('')}</select></label>
       <div class="card gl pmi-l">${pg('pmi-l-' + d.id, liste, 'sts')}</div>
-      <div class="card stack fill">${kopf}${pg('pmi-' + d.id + s.id, s.k === 'fazit' ? pmiFazit(c, d, s, locked) : (s.punkte || []).map(p => pmiZeile(c, d, p, alt, locked)).join('') + (s.k === 'tab' ? pmiTab(d, s, alt, locked) : ''), 'pp-l')}</div></div>`;
+      <div class="card stack fill">${kopf}${pg('pmi-' + d.id + s.id, s.k === 'fazit' ? pmiFazit(c, d, s, locked) : (s.punkte || []).map((p, i, l) => pmiZeile(c, d, p, alt, locked, pmiAllein(l, i))).join('') + (s.k === 'tab' ? pmiTab(d, s, alt, locked) : ''), 'pp-l')}</div></div>`;
   },
   foot(c, d) {
     const def = pmiDef(c, d); if (!def) return '<span class="grow"></span><button class="btn sec" data-act="go" data-view="case">Zur Geräteliste</button>';
@@ -68,13 +68,16 @@ const PMI = {
     return `${t}${!alle ? `<button class="btn ${S[i + 1] ? 'sec' : 'pri'}" data-act="go" data-view="case">Zur Geräteliste</button>` : ''}${weiter && weiter !== s ? `<button class="btn ${n ? 'sec' : 'pri'}" data-act="pmiGo" data-k="${weiter.id}">${S[i + 1] ? 'Weiter' : 'Zum offenen Punkt'}</button>` : ''}`;
   }
 };
-function pmiZeile(c, d, p, alt, locked) {
+// Felder stehen zu zweit nebeneinander; bleibt links eins allein, bekommt es die ganze Breite
+const pmiHalb = p => !!p && !istRate(p) && !['lang', 'wahl'].includes(p.k) && p.auto !== 'ort';
+const pmiAllein = (l, i) => { let n = 0; while (pmiHalb(l[i - n - 1])) n++; return pmiHalb(l[i]) && n % 2 === 0 && !pmiHalb(l[i + 1]); };
+function pmiZeile(c, d, p, alt, locked, ganz) {
   const a = d.pmi.a[p.id] || {}, va = alt?.p.a?.[p.id], dis = locked ? 'disabled' : '', b = `pmi.a.${p.id}.`;
   const vor = va && (p.k === 'wert' ? pmiWerte(p, va).some(Boolean) && pmiWerte(p, va).join(' / ') : !istRate(p) && !p.auto && !p.merken && va.t), vorTxt = vor ? `<div class="small muted">Letztes Mal (${fmtD(alt.at)}): ${esc(vor)}</div>` : '';
   if (!istRate(p)) {
     const t = pmiText(c, d, p);
-    if (p.k === 'wahl') return `<div class="field pp">${esc(p.q)}<div class="chips">${(p.opts || []).map(o => `<button class="chip ${t === o ? 'on' : ''}" ${dis} data-act="pmiWahl" data-k="${p.id}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`;
-    return `<label class="field pp ${p.k === 'lang' || p.auto === 'ort' ? 'breit' : ''}">${esc(p.q)}${p.k === 'lang' ? `<textarea class="inp" data-bind="${b}t" ${dis}>${esc(t)}</textarea>` : `<input class="inp" ${p.k === 'datum' ? 'type="date"' : ''} data-bind="${b}t" value="${esc(t)}" ${dis}>`}${vorTxt}</label>`;
+    if (p.k === 'wahl') return `<div class="field pp breit"><span>${esc(p.q)}</span><div class="chips">${(p.opts || []).map(o => `<button class="chip ${t === o ? 'on' : ''}" ${dis} data-act="pmiWahl" data-k="${p.id}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>`;
+    return `<label class="field pp ${pmiHalb(p) && !ganz ? '' : 'breit'}"><span>${esc(p.q)}</span><div class="pp-f">${p.k === 'lang' ? `<textarea class="inp" data-bind="${b}t" ${dis}>${esc(t)}</textarea>` : `<input class="inp" ${p.k === 'datum' ? 'type="date"' : ''} data-bind="${b}t" value="${esc(t)}" ${dis}>`}${vorTxt}</div></label>`;
   }
   const ziel = [p.soll, p.einheit].filter(Boolean).join(' ');
   return `<div class="pp breit" data-pp="${p.id}"><div class="pp-k"><div class="grow"><div>${esc(p.q)}</div>${ziel ? `<div class="small muted">Target: ${esc(ziel)}</div>` : ''}${vorTxt}</div>
@@ -93,7 +96,7 @@ function pmiTab(d, s, alt, locked) {
 const pmiFazitL = (c, d, s) => [...pmiNok(c, d).map(p => ({ nok: p.id, [s.cols[0].id]: `${p.s.nr} ${p.q}`, [s.cols[1].id]: d.pmi.a[p.id].n || '', ...(d.pmi.a[p.id].f || {}) })), ...(d.pmi.tab[s.id] || [])];
 function pmiFazit(c, d, s, locked) {
   const l = pmiFazitL(c, d, s);
-  return `<div class="breit stack eng">${l.map(r => `<div class="row part">${pmiReihe(s.cols, r)}${locked ? '' : `<button class="btn sec kl" data-act="pmiReihe" data-s="${s.id}" data-id="${r.id || ''}" data-nok="${r.nok || ''}">Bearbeiten</button>`}</div>`).join('') || '<div class="small muted">Kein NOK</div>'}${locked ? '' : `<div class="row"><button class="btn sec" data-act="pmiReihe" data-s="${s.id}">+ Punkt</button></div>`}</div>${(s.punkte || []).map(p => pmiZeile(c, d, p, null, locked)).join('')}`;
+  return `<div class="breit stack eng">${l.map(r => `<div class="row part">${pmiReihe(s.cols, r)}${locked ? '' : `<button class="btn sec kl" data-act="pmiReihe" data-s="${s.id}" data-id="${r.id || ''}" data-nok="${r.nok || ''}">Bearbeiten</button>`}</div>`).join('') || '<div class="small muted">Nichts „Not OK“</div>'}${locked ? '' : `<div class="row"><button class="btn sec" data-act="pmiReihe" data-s="${s.id}">+ Punkt</button></div>`}</div>${(s.punkte || []).map(p => pmiZeile(c, d, p, null, locked)).join('')}`;
 }
 // Nach dem Tippen: Bewertung aus dem Sollbereich setzen, solange nicht von Hand gewählt. Knöpfe ohne Neuzeichnen umschalten
 function pmiGetippt(rest) {
@@ -156,8 +159,8 @@ async function buildPmiPdf(c) {
   for (const d of c.devices) {
     const def = pmiDef(c, d), p = pmiOf(d); if (!def) continue; neu();
     T(SUB, M, y - 20, { b: true, s: 20 }); y -= 34; T(`${d.typ} · ${snTxt(d)}`, M, y - 4, { s: 10.5, c: C.g }); y -= 18;
-    const pk = pmiPunkte(def).filter(istRate), kw = (CW - 48) / 4; [['Checked', pk.length, C.k], ['OK', pk.filter(x => p.a[x.id]?.st === 'ok').length, C.k], ['NOK', pk.filter(x => p.a[x.id]?.st === 'nok').length, C.red], ['N.A. / n. tested', pk.filter(x => ['na', 'nt'].includes(p.a[x.id]?.st)).length, C.mid]].forEach(([t, n, col], i) => { const x = M + i * (kw + 16); R(x, y - 3, kw, 3, col); T(String(n), x, y - 26, { b: true, s: 20 }); T(t, x, y - 38, { c: C.g }); }); y -= 54;
-    if (def.hinweis) { wrap(def.hinweis, CW, F, 7.5).forEach(l => { T(l, M, y - 8, { s: 7.5, c: C.g }); y -= 10; }); y -= 4; }
+    const pk = pmiPunkte(def).filter(istRate), kw = (CW - 48) / 4; [['Checkpoints', pk.length, C.k], ['OK', pk.filter(x => p.a[x.id]?.st === 'ok').length, C.k], ['Not OK', pk.filter(x => p.a[x.id]?.st === 'nok').length, C.red], ['N.A. / Not tested', pk.filter(x => ['na', 'nt'].includes(p.a[x.id]?.st)).length, C.mid]].forEach(([t, n, col], i) => { const x = M + i * (kw + 16); R(x, y - 3, kw, 3, col); T(String(n), x, y - 26, { b: true, s: 20 }); T(t, x, y - 38, { c: C.g }); }); y -= 54;
+    if (def.hinweis) { wrap(def.hinweis.replace('n. tested', 'Not tested'), CW, F, 7.5).forEach(l => { T(l, M, y - 8, { s: 7.5, c: C.g }); y -= 10; }); y -= 4; }
     const nr = []; let n = 0;
     for (const s of def.abschnitte) {
       const P = s.punkte || [], rate = P.filter(istRate), text = P.filter(x => !istRate(x)); titel(`${s.nr} ${s.name}`);
@@ -165,7 +168,9 @@ async function buildPmiPdf(c) {
       const fot = x => (p.a[x.id]?.photos || []).map(id => { nr.push([id, `${s.nr} ${x.q}`]); return ++n; }), bem = x => { const f = fot(x); return [p.a[x.id]?.n, f.length && `Photo ${f.join(', ')}`].filter(Boolean).join(' · '); };
       if (rate.length) {
         const wert = rate.some(x => x.k === 'wert'), soll = rate.some(x => x.soll || x.einheit), sp = rate.find(x => x.cols)?.cols || (wert ? ['Actual value'] : []);
-        tabelle([['Checkpoint', wert ? 30 : 48], ...(soll ? [['Target value', 22]] : []), ...sp.map(x => [x, 11]), ['Rating', 12], ['Finding / Measure', wert ? 25 : 30]], rate.map(x => [x.q, ...(soll ? [[x.soll, x.einheit].filter(Boolean).join(' ')] : []), ...sp.map((_, i) => p.a[x.id]?.v?.[i] || (x.k === 'wert' ? '–' : '')), p.a[x.id]?.st ? { st: p.a[x.id].st } : '–', bem(x)]));
+        // Summe immer 100, vor „Rating“ immer 62: so steht die Bewertung in allen Tabellen genau untereinander
+        const bs = soll ? (sp.length > 1 ? 19 : 22) : 0, bw = sp.length > 1 ? 9 : 12;
+        tabelle([['Checkpoint', 62 - bs - bw * sp.length], ...(soll ? [['Target value', bs]] : []), ...sp.map(x => [x, bw]), ['Rating', 12], ['Finding / Measure', 26]], rate.map(x => [x.q, ...(soll ? [[x.soll, x.einheit].filter(Boolean).join(' ')] : []), ...sp.map((_, i) => p.a[x.id]?.v?.[i] || (x.k === 'wert' ? '–' : '')), p.a[x.id]?.st ? { st: p.a[x.id].st } : '–', bem(x)]));
       }
       if (s.k === 'fazit' || s.k === 'tab') { const l = s.k === 'fazit' ? pmiFazitL(c, d, s) : p.tab[s.id] || []; tabelle(s.cols.map(x => [x.q, x.b || 10]), l.length ? l.map(r => s.cols.map(x => r[x.id] || '')) : [s.cols.map((_, i) => i ? '' : s.k === 'fazit' ? 'No findings' : '–')]); }
       if (text.length) tabelle(s.kopf ? s.kopf.map((x, i) => [x, i ? 60 : 40]) : [['', 35], ['', 65]], text.map(x => [x.q, (x.k === 'datum' && /^\d{4}-/.test(pmiText(c, d, x)) ? fmtD(dayOf(pmiText(c, d, x))) : pmiText(c, d, x)) || '–']));

@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.18.0';
+const APP_VERSION = '0.18.1';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -126,7 +126,7 @@ const ARTEN = {
   k: { name: 'Kalibrierung', geraete: true, bericht: 'Kalibrierbericht', next: 'Nächste Kalibrierung', flow: { pass: 'Device_calibration_done', fail: 'Device_calibration_failed' } },
   ibn: { name: 'Inbetriebnahme', bericht: 'Inbetriebnahme', next: 'Nächste Kalibrierung', flow: { pass: 'Device_commissioning', fail: 'Device_seen_defective' } },
   rep: { name: 'Reparatur', bericht: 'Reparatur', next: 'Nächste Kalibrierung' },
-  pmi: { name: 'PMI', bericht: 'Preventive Maintenance Inspection', next: 'Nächste PMI' }
+  pmi: { name: 'PMI', bericht: 'Preventive Maintenance Inspection' }
 };
 // Reparatur (wissen.js) und PMI (pmi.js) haben statt Schritten eine eigene Seite. Beide Bausteine liefern missing, started, st, finding, body, foot
 const eigene_ = (c, d) => c.art === 'pmi' ? PMI : istRep(c, d) ? REP : null;
@@ -779,7 +779,7 @@ V.kunden = () => {
 const curKunde = () => kundenListe().find(k => k.key === ui.kunde);
 V.kunde = () => {
   const k = curKunde(), dueKey = s => s.slice(3) + s.slice(0, 2);
-  const l = k.list.find(c => c.closed?.at && c.devices.length), due = l && l.devices.filter(d => devStatus(l, d) !== 'fail').map(d => nextDue(l, d)).sort((a, b) => dueKey(a) < dueKey(b) ? -1 : 1)[0];
+  const l = k.list.find(c => c.closed?.at && c.devices.length && c.art !== 'pmi'), due = l && l.devices.filter(d => devStatus(l, d) !== 'fail').map(d => nextDue(l, d)).sort((a, b) => dueKey(a) < dueKey(b) ? -1 : 1)[0];
   return topbar(k.kunde, 'kunden') + `<main class="wrap">
     <div class="card stack"><div class="row"><div class="grow"><h2>${esc(k.kunde)}</h2><div class="small muted">${[...addrLines(k), k.land].filter(Boolean).map(esc).join(', ') || 'Noch keine Adresse'}</div></div>${due ? `<span class="badge b-open">${ARTEN[l.art].next.split(' ')[1]} ${due}</span>` : ''}<button class="btn sec small" data-act="editKunde">Bearbeiten</button></div>${kontaktHtml(k)}</div>
     ${pg('kunde', k.list.map(c => `<div class="card case" data-act="open" data-hold="caseMenu" data-id="${c.id}"><div class="main"><b>${esc(ARTEN[c.art].name)}</b><div class="small muted">${{ done: 'erledigt ' + fmtD(c.closed?.at || 0), run: 'in Arbeit', plan: terminTxt(c) || 'geplant' }[phase(c)]} · ${esc(c.parent || 'ohne Parent-Case')}</div></div><span class="pfeil">›</span></div>`).join('') || leer('plan', 'Noch kein Einsatz'), 'cols')}</main>
@@ -1070,11 +1070,12 @@ V.device = () => {
       ${idx !== -1 && !locked && allOkLabel ? `<button class="btn sec" data-act="allOk">${ICON.check} ${allOkLabel}</button>` : ''}</div></div></div>
     <div class="mitte">${mitte}${extra(c, d)}</div><div class="card gl">${pg(`st-${d.id}-${idx}`, liste, 'sts', idx === -1 ? 0 : idx)}</div></div>`;
   const linien = [...new Set(c.devices.map(x => x.linie).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de', { numeric: true }));
-  const info = `<div class="two"><div class="card stack"><h2>Linie</h2>${locked ? `<div>${esc(d.linie || 'Keine Linie')}</div>` : `<div class="chips">${linien.map(l => `<button class="chip ${d.linie === l ? 'on' : ''}" data-act="setLinie" data-v="${esc(l)}">${esc(l)}</button>`).join('')}<button class="chip ${d.linie ? '' : 'on'}" data-act="setLinie" data-v="">Keine Linie</button><button class="chip" data-act="newLinie">+ Linie</button></div>
+  const mitIv = c.art !== 'pmi';   // in der PMI-Checkliste steht kein Intervall
+  const info = `<div class="${mitIv ? 'two' : ''}"><div class="card stack"><h2>Linie</h2>${locked ? `<div>${esc(d.linie || 'Keine Linie')}</div>` : `<div class="chips">${linien.map(l => `<button class="chip ${d.linie === l ? 'on' : ''}" data-act="setLinie" data-v="${esc(l)}">${esc(l)}</button>`).join('')}<button class="chip ${d.linie ? '' : 'on'}" data-act="setLinie" data-v="">Keine Linie</button><button class="chip" data-act="newLinie">+ Linie</button></div>
       ${d.linie ? `<div class="row"><span class="small muted grow">Umbenennen oder löschen gilt für alle Geräte dieser Linie.</span><button class="btn sec" data-act="editLinie">Linie bearbeiten</button></div>` : ''}`}</div>
-    <div class="card stack"><h2>${ARTEN[c.art].next}</h2><div class="row"><b class="grow">${dueText(c, d)}</b>${ivSelect(intervalFor(c, d), locked)}</div><div class="small muted">Gilt nur für dieses Gerät und wird für den nächsten Einsatz gemerkt.</div></div></div>`;
+    ${mitIv ? `<div class="card stack"><h2>${ARTEN[c.art].next}</h2><div class="row"><b class="grow">${dueText(c, d)}</b>${ivSelect(intervalFor(c, d), locked)}</div><div class="small muted">Gilt nur für dieses Gerät und wird für den nächsten Einsatz gemerkt.</div></div>` : ''}</div>`;
   const fotos = `<div class="card stack fill"><div><h2>Weitere Fotos zum Gerät</h2><div class="small muted">Optional, erscheinen im Bericht.</div></div>${photoGrid(d.photos, 0, 'dev', locked, 'ph-dev')}</div>`;
-  return topbar(`SN ${d.sn}`.replace('SN SN', 'SN'), 'case') + `<main class="wrap">${tabs('dtab', [['check', eig ? ARTEN[c.art].name : d.direkt ? 'Ergebnis' : 'Checkliste'], ['fotos', `Fotos${(d.photos || []).length ? ` (${d.photos.length})` : ''}`], ['info', 'Linie &amp; Intervall'], ['tipps', `Tipps${tippN ? ` (${tippN})` : ''}`]], ui.dtab)}
+  return topbar(`SN ${d.sn}`.replace('SN SN', 'SN'), 'case') + `<main class="wrap">${tabs('dtab', [['check', eig ? ARTEN[c.art].name : d.direkt ? 'Ergebnis' : 'Checkliste'], ['fotos', `Fotos${(d.photos || []).length ? ` (${d.photos.length})` : ''}`], ['info', mitIv ? 'Linie &amp; Intervall' : 'Linie'], ['tipps', `Tipps${tippN ? ` (${tippN})` : ''}`]], ui.dtab)}
     ${{ check: eig ? eig.body(c, d, locked) : d.direkt ? direktBody(c, d, locked) : check, fotos, info, tipps: ui.dtab === 'tipps' ? tippSeite(d) : '' }[ui.dtab]}</main>${eig ? (locked || ui.dtab === 'tipps' ? '' : `<div class="bar">${eig.foot(c, d)}</div>`) : d.direkt ? (locked ? '' : `<div class="bar">${direktFoot(c, d)}</div>`) : bar ? `<div class="bar">${bar}</div>` : ''}`;
 };
 
