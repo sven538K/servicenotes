@@ -428,3 +428,30 @@ h1,h2{overflow-wrap:anywhere} .wrap-r>h2.grow{flex:1 1 220px}
 .pmi-r{grid-template-columns:1fr 1fr 1fr 1.45fr} .pmi-r .gr{font-size:14px}
 @media (orientation:landscape) and (min-width:900px) and (max-width:1000px){ .pg.devs,.voll .pg.devs{grid-template-columns:repeat(2,minmax(0,1fr))} }
 @media (max-width:360px){ .tabs button{font-size:13px;padding:0 1px} }
+
+/* Eigener Scrollbalken, immer sichtbar (scrollBalken() in app.js) */
+#balken i{position:fixed;width:4px;border-radius:2px;background:#8A8A8A;pointer-events:none}
+.wrap,.pg,.zseite,.zseite>.card,.sheet,.kliste,.side{scrollbar-width:none} .wrap::-webkit-scrollbar,.pg::-webkit-scrollbar,.zseite::-webkit-scrollbar,.zseite>.card::-webkit-scrollbar,.sheet::-webkit-scrollbar,.kliste::-webkit-scrollbar,.side::-webkit-scrollbar{display:none}
+/* Schrittnamen ganz ausschreiben */
+.pg.sts,.extra .pg{grid-auto-rows:max-content}
+.gl .st .main>div{white-space:normal;overflow:visible;overflow-wrap:anywhere;line-height:1.25}
+.gh .row{flex-wrap:wrap} .gh .row>.grow{flex:1 1 110px}
+/* Querformat: freie Fläche unter dem Schritt */
+.extra{display:none}
+@media (orientation:landscape) and (min-width:900px) and (min-height:501px){
+  .mitte>.card{flex-shrink:0} .sb.nok{grid-template-columns:240px minmax(0,1fr)}
+  .mitte>.extra{flex:1 1 0;min-height:0;contain:size;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:var(--g2)}
+  .extra.zu{visibility:hidden}
+  .extra>.card{min-height:0;display:flex;flex-direction:column;gap:8px;padding-block:12px} .extra h2{font-size:17px} .extra .pg{min-height:0;gap:8px}
+  .alt_+.alt_{border-top:1px solid var(--line);padding-top:8px}
+  .extra .mini_{grid-template-columns:repeat(auto-fill,minmax(72px,1fr))} .mini_ img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:var(--rs)}
+}
+/* Ansprechpartner: weitere Nummern, E-Mail */
+.kt{display:grid;grid-template-columns:minmax(0,.8fr) repeat(2,minmax(0,1.1fr));gap:12px} .kt>:last-child:nth-child(3n+1){grid-column:span 3} .kt>:last-child:nth-child(3n+2){grid-column:span 2}
+.mehrtel .row{gap:8px;flex-wrap:nowrap} .mehrtel .inp{min-width:0} #modal .sheet:has(.kt){max-width:760px}
+@media (orientation:landscape) and (min-width:900px){
+  .form .kt{grid-template-columns:repeat(2,minmax(0,1fr))} .form .kt>:last-child{grid-column:auto} .form .kt>:last-child:nth-child(odd){grid-column:1/-1}
+  .form{gap:12px} .form>.card{padding-block:12px;gap:10px}
+}
+@media (max-width:600px),(max-height:500px){ .kt,.form .kt,.kf{grid-template-columns:minmax(0,1fr)} .kt>:last-child:nth-child(n),.form .kt>:last-child:nth-child(n){grid-column:auto} }
+.kon.viel{flex-wrap:wrap} .kon.viel>.grow{flex:1 1 100%} .kon .btn{overflow-wrap:anywhere;min-width:0} .kon.viel .btn{flex:1 1 auto}

@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.15.0';
+const APP_VERSION = '0.16.0';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -247,7 +247,7 @@ async function applyRestore({ zip, j }, plan) {
   photos.forEach(p => { photoURL.set(p.id, URL.createObjectURL(p.blob)); photoMeta.set(p.id, { ts: p.ts, label: p.label }); });
   cases = [...cases.filter(c => !put.some(n => n.id === c.id)), ...put];
   if (plan.kunden.length) {
-    const x = v => typeof v === 'string' ? v : '', p = k => ({ name: x(k?.name), tel: x(k?.tel) });
+    const x = v => typeof v === 'string' ? v : '', p = k => ({ name: x(k?.name), tel: x(k?.tel), mail: x(k?.mail), mehr: (Array.isArray(k?.mehr) ? k.mehr : []).map(x).filter(Boolean) });
     eigene = [...eigene.filter(e => !plan.kunden.some(k => k.id === e.id)), ...plan.kunden.map(k => ({ id: k.id, eigen: true, createdAt: +k.createdAt || 1, kunde: k.kunde, adr: { str: x(k.adr?.str), plz: x(k.adr?.plz), ort: x(k.adr?.ort) }, land: x(k.land), kontakt: p(k.kontakt), resp: p(k.resp) }))];
     saveEigene();
   }
@@ -511,7 +511,16 @@ const addrLines = c => (c.adr ? [c.adr.str, [c.adr.plz, c.adr.ort].filter(Boolea
 const ortOf = c => c.adr?.ort || c.land || '';
 const KONTAKTE = [['kontakt', 'Customer Contact'], ['resp', 'Responsible Contact']];
 const kontaktOf = (c, k) => c[k] || (k === 'kontakt' && c.ap ? { name: c.ap, tel: '' } : { name: '', tel: '' });
-const kontaktHtml = c => KONTAKTE.map(([k, l]) => [l, kontaktOf(c, k)]).filter(([, x]) => x.name || x.tel).map(([l, x]) => `<div class="row"><div class="grow"><div class="small muted">${l}</div><b>${esc(x.name || '–')}</b></div>${x.tel ? `<a class="btn sec" href="tel:${esc(x.tel.replace(/[^\d+]/g, ''))}">${esc(x.tel)}</a>` : ''}</div>`).join('');
+const hatKontakt = x => !!(x.name || x.tel || x.mail || x.mehr?.length);
+const kontaktHtml = c => KONTAKTE.map(([k, l]) => [l, kontaktOf(c, k)]).filter(([, x]) => hatKontakt(x)).map(([l, x]) => {
+  const b = [...[x.tel, ...(x.mehr || [])].filter(Boolean).map(t => `<a class="btn sec" href="tel:${esc(t.replace(/[^\d+]/g, ''))}">${esc(t)}</a>`), ...(x.mail ? [`<a class="btn sec" href="mailto:${esc(encodeURI(x.mail))}">${esc(x.mail)}</a>`] : [])];
+  return `<div class="row kon ${b.length > 1 ? 'viel' : ''}"><div class="grow"><div class="small muted">${l}</div><b>${esc(x.name || '–')}</b></div>${b.join('')}</div>`; }).join('');
+// Felder eines Ansprechpartners, im Einsatz-Formular (id) und im Kunden-Dialog (name) gleich
+const mehrTel = (k, v = '') => `<div class="field mehrtel">Weitere Nummer<div class="row"><input class="inp grow" type="tel" name="${k}_mehr${uid()}" data-mehr value="${esc(v)}" autocomplete="off" aria-label="Weitere Nummer"><button type="button" class="btn sec eck bad-l" data-act="telWeg" aria-label="Nummer entfernen">✕</button></div></div>`;
+function kontaktFelder(k, x = {}) {
+  const f = (n, label, v, attr = '') => `<label class="field">${label}<input class="inp" id="nc-${k}-${n}" name="${k}_${n}" value="${esc(v || '')}" autocomplete="off" ${attr}></label>`;
+  return `<div class="kt" data-kt="${k}">${f('name', 'Name', x.name)}<div class="field mehrtel">Telefon<div class="row"><input class="inp grow" id="nc-${k}-tel" name="${k}_tel" type="tel" value="${esc(x.tel || '')}" autocomplete="off" aria-label="Telefon"><button type="button" class="btn sec eck" data-act="telDazu" data-k="${k}" aria-label="Weitere Nummer">+</button></div></div>${(x.mehr || []).map(v => mehrTel(k, v)).join('')}${f('mail', 'E-Mail', x.mail, 'type="email" inputmode="email" autocapitalize="none" autocorrect="off" spellcheck="false"')}</div>`;
+}
 const ivKey = (kunde, art) => (kunde || '').toLowerCase() + (art === 'w' ? '|wartung' : '');   // Wartung hat eigene Intervalle
 function loadIntervals(kunde, art) { let all = {}; try { all = JSON.parse(localStorage.getItem('sn-intervals') || '{}'); } catch { } return clone(all[ivKey(kunde, art)] || { def: CHECKLIST.interval || 12, byFam: {} }); }
 // Merkt sich pro Kunde nur das geänderte Gerät, damit parallele Einsätze sich nichts überschreiben
@@ -748,16 +757,16 @@ function kundenListe() {
     const list = alles.filter(c => !c.eigen), eig = alles.filter(c => c.eigen);
     const first = f => alles.find(f), a = first(c => addrLines(c).length), o = { list, eig, key: [name, ort, land].join('|'), kunde: alles[0].kunde, land: first(c => c.land)?.land || '' };
     if (a) o.adr = a.adr || { str: a.adresse, plz: '', ort: '' };
-    KONTAKTE.forEach(([k]) => { const c = first(c => c.eigen || kontaktOf(c, k).name || kontaktOf(c, k).tel); if (c) o[k] = kontaktOf(c, k); });
+    KONTAKTE.forEach(([k]) => { const c = first(c => c.eigen || hatKontakt(kontaktOf(c, k))); if (c) o[k] = kontaktOf(c, k); });
     return o;
   }).sort((a, b) => a.kunde.localeCompare(b.kunde, 'de') || ortLand(a).localeCompare(ortLand(b), 'de'));
 }
 function kundeFelder(k) {
   const a = k.adr || {}, f = (id, label, v, attr = '') => `<label class="field">${label}<input class="inp" name="${id}" value="${esc(v || '')}" autocomplete="off" ${attr}></label>`;
-  return `${f('kunde', 'Firma', k.kunde)}${f('str', 'Straße und Hausnummer', a.str)}<div class="grid-ort">${f('plz', 'Postleitzahl', a.plz, 'inputmode="numeric"')}${f('ort', 'Stadt', a.ort)}${f('land', 'Land', k.land)}</div>
-    ${KONTAKTE.map(([n, l]) => `<div class="grid2">${f(n + '_name', l, k[n]?.name)}${f(n + '_tel', 'Telefon', k[n]?.tel, 'type="tel"')}</div>`).join('')}`;
+  return `<div class="grid2 kf">${f('kunde', 'Firma', k.kunde)}${f('str', 'Straße und Hausnummer', a.str)}</div><div class="grid-ort">${f('plz', 'Postleitzahl', a.plz, 'inputmode="numeric"')}${f('ort', 'Stadt', a.ort)}${f('land', 'Land', k.land)}</div>
+    ${KONTAKTE.map(([n, l]) => `<div class="lbl">${l}</div>${kontaktFelder(n, k[n])}`).join('')}`;
 }
-const kundeAus = r => { const t = x => (r[x] || '').trim(); return { id: uid(), eigen: true, createdAt: Date.now(), kunde: t('kunde'), adr: { str: t('str'), plz: t('plz'), ort: t('ort') }, land: t('land'), ...Object.fromEntries(KONTAKTE.map(([n]) => [n, { name: t(n + '_name'), tel: t(n + '_tel') }])) }; };
+const kundeAus = r => { const t = x => (r[x] || '').trim(); return { id: uid(), eigen: true, createdAt: Date.now(), kunde: t('kunde'), adr: { str: t('str'), plz: t('plz'), ort: t('ort') }, land: t('land'), ...Object.fromEntries(KONTAKTE.map(([n]) => [n, { name: t(n + '_name'), tel: t(n + '_tel'), mail: t(n + '_mail'), mehr: Object.keys(r).filter(x => x.startsWith(n + '_mehr')).map(t).filter(Boolean) }])) }; };
 V.kunden = () => {
   const all = kundenListe(), list = all.filter(k => hit(k.kunde, ...addrLines(k), k.land, k.kontakt?.name, k.resp?.name));
   return shell(`<div class="row"><div class="grow"><h1>Kunden</h1><div class="small muted">Kunden aus Einsätzen stehen automatisch hier.</div></div><button class="btn pri" data-act="neuKunde">+ Kunde</button></div>
@@ -804,7 +813,7 @@ function caseForm(c) {
     <div class="kwahl">${t('kunde', 'Firma', c.kunde, '', 'data-kunde')}<div class="kliste" hidden></div></div>
     ${t('str', 'Straße und Hausnummer', adr.str)}
     <div class="grid-ort">${t('plz', 'Postleitzahl', adr.plz, '', 'inputmode="numeric"')}${t('ort', 'Stadt', adr.ort)}${t('land', 'Land', c.land)}</div></div>
-  ${KONTAKTE.map(([k, l]) => { const x = kontaktOf(c, k); return `<div class="card stack"><div class="lbl">${l}</div><div class="grid2">${t(k + '-name', 'Name', x.name)}${t(k + '-tel', 'Telefon', x.tel, '', 'type="tel"')}</div></div>`; }).join('')}</div>`;
+  ${KONTAKTE.map(([k, l]) => `<div class="card stack"><div class="lbl">${l}</div>${kontaktFelder(k, kontaktOf(c, k))}</div>`).join('')}</div>`;
 }
 // Kundenauswahl unter dem Feld „Firma“: öffnet beim Antippen, Tippen grenzt ein. Liegt über oder unter dem Feld, je nachdem, wo neben der Tastatur Platz ist
 function kundenWahl() {
@@ -850,7 +859,7 @@ document.addEventListener('scroll', e => { if (e.target.classList?.contains('she
 function readForm() {
   const v = id => $('#nc-' + id).value.trim(), t = $('#nc-termin').dataset;
   return { art: document.querySelector('#nc-art .chip.on').dataset.k, von: t.von, bis: t.bis, woche: t.woche, parent: casNr(v('parent')), kunde: v('kunde'), land: v('land'),
-    adr: { str: v('str'), plz: v('plz'), ort: v('ort') }, ...Object.fromEntries(KONTAKTE.map(([k]) => [k, { name: v(k + '-name'), tel: v(k + '-tel') }])) };
+    adr: { str: v('str'), plz: v('plz'), ort: v('ort') }, ...Object.fromEntries(KONTAKTE.map(([k]) => [k, { name: v(k + '-name'), tel: v(k + '-tel'), mail: v(k + '-mail'), mehr: [...document.querySelectorAll(`[data-kt=${k}] [data-mehr]`)].map(i => i.value.trim()).filter(Boolean) }])) };
 }
 // Ohne Parent-Case kein Einsatz. Ältere Einsätze ohne Nummer bleiben bearbeitbar.
 function parentFehlt(f) {
@@ -1007,6 +1016,24 @@ function direktFoot(c, d) {
     : `<span class="hint ok">${ICON.check} Vollständig</span>${liste}${next ? `<button class="btn sec" data-act="openDev" data-id="${next.id}">Nächstes Gerät</button>` : ''}<button class="btn pri" data-act="go" data-view="case">Zur Geräteliste</button>`;
 }
 
+// Was an einem Gerät aufgefallen ist, kurz in Stichworten
+function auffaellig(c, d) {
+  if (c.art === 'pmi') return [];
+  if (d.rep && eigene_(c, d)) return [d.rep.problem, d.rep.ursache && 'Ursache: ' + d.rep.ursache, d.rep.mass?.length && d.rep.mass.join(', ')].filter(Boolean);
+  if (d.direkt) return d.direkt.st === 'ok' ? [] : [[d.direkt.reason, d.direkt.note].filter(Boolean).join(' · ')].filter(Boolean);
+  return stepsFor(c, d).filter(s => d.ans[s.id]?.doneAt && d.ans[s.id].st === 'nok').map(s => [d.ans[s.id].reason, d.ans[s.id].note].filter(Boolean).join(' · ') || s.q);
+}
+// Querformat: freie Fläche unter dem Schritt. Nur Anzeige, nie im Bericht; ist zu wenig Platz, verschwindet sie (scrollBalken())
+function extra(c, d) {
+  const karte = (t, inhalt) => `<div class="card"><h2>${t}</h2>${inhalt}</div>`, zeile = t => `<div class="small">${esc(t)}</div>`;
+  const frueher = cases.filter(x => x.v === 2 && x.id !== c.id).flatMap(x => x.devices.filter(y => y.sn === d.sn && devDone(x, y)).map(y => ({ x, y, at: lastDone(y) || x.closed?.at || 0 }))).sort((a, b) => b.at - a.at);
+  const auf = auffaellig(c, d), tipps = tippsFuer(famJetzt(d.typ), d.rep?.problem), fotos = [...new Set([...Object.values(d.ans || {}).flatMap(a => a.photos || []), ...(d.rep?.photos || []), ...(d.photos || [])])].filter(id => photoURL.get(id));
+  return `<div class="extra">${[karte('Früher an diesem Gerät', pg('x-alt', frueher.map(f => `<div class="alt_"><div class="row"><div class="grow"><b>${f.at ? fmtD(f.at) : '–'}</b><div class="small muted">${ARTEN[f.x.art].name}</div></div>${badge(devStatus(f.x, f.y), f.x)}</div>${auffaellig(f.x, f.y).map(zeile).join('')}</div>`).join('') || '<div class="small muted">Noch kein früherer Einsatz</div>')),
+    auf.length && !eigene_(c, d) && karte('Auffällig bisher', pg('x-auf', auf.map(zeile).join(''))),
+    tipps.length && karte('Tipps', pg('x-tipp', tipps.map(t => `<div class="alt_"><b>${esc(t.titel)}</b>${t.text ? zeile(t.text) : ''}</div>`).join(''))),
+    fotos.length && karte('Fotos', pg('x-foto', fotos.map(id => `<img src="${photoURL.get(id)}" alt="">`).join(''), 'mini_'))].filter(Boolean).slice(0, 3).join('')}</div>`;
+}
+
 V.device = () => {
   const c = cur(), d = curDev(); const steps = stepsFor(c, d); const locked = !!c.closed?.at;
   const idx = steps.findIndex(s => !d.ans[s.id]?.doneAt);
@@ -1039,7 +1066,7 @@ V.device = () => {
   const check = `<div class="geraet ${idx !== -1 && d.ans[steps[idx].id]?.st === 'nok' ? 'fokus' : ''}"><div class="card stack gh"><div class="row"><div class="grow"><h2>${esc(d.sn)}</h2><div class="small muted">${[d.typ, d.linie, caseTxt(c, d)].filter(Boolean).map(esc).join(' · ')}</div></div><span class="badge b-run">${esc(fam)}</span>${locked ? '' : `<button class="trash" data-act="delDev" aria-label="Gerät löschen">${ICON.trash}</button>`}</div>
       <div><div class="pills">${pills}</div><div class="row"><span class="small muted grow">${idx === -1 ? 'Alle Schritte erledigt' : `Schritt ${idx + 1} von ${steps.length}`}</span>
       ${idx !== -1 && !locked && allOkLabel ? `<button class="btn sec" data-act="allOk">${ICON.check} ${allOkLabel}</button>` : ''}</div></div></div>
-    <div class="mitte">${mitte}</div><div class="card gl">${pg(`st-${d.id}-${idx}`, liste, 'sts', idx === -1 ? 0 : idx)}</div></div>`;
+    <div class="mitte">${mitte}${extra(c, d)}</div><div class="card gl">${pg(`st-${d.id}-${idx}`, liste, 'sts', idx === -1 ? 0 : idx)}</div></div>`;
   const linien = [...new Set(c.devices.map(x => x.linie).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de', { numeric: true }));
   const info = `<div class="two"><div class="card stack"><h2>Linie</h2>${locked ? `<div>${esc(d.linie || 'Keine Linie')}</div>` : `<div class="chips">${linien.map(l => `<button class="chip ${d.linie === l ? 'on' : ''}" data-act="setLinie" data-v="${esc(l)}">${esc(l)}</button>`).join('')}<button class="chip ${d.linie ? '' : 'on'}" data-act="setLinie" data-v="">Keine Linie</button><button class="chip" data-act="newLinie">+ Linie</button></div>
       ${d.linie ? `<div class="row"><span class="small muted grow">Umbenennen oder löschen gilt für alle Geräte dieser Linie.</span><button class="btn sec" data-act="editLinie">Linie bearbeiten</button></div>` : ''}`}</div>
@@ -1125,17 +1152,44 @@ function render() {
   });
   zeilen();
 }
-// Auswahlfelder füllen die Zeile. Bliebe in der letzten Zeile nur eins übrig (Riesenbalken), rutscht eins aus der Zeile darüber mit runter.
+// Auswahlfelder füllen jede Zeile ganz aus
 function zeilen() {
-  document.querySelectorAll('.chips').forEach(box => {
-    box.querySelector(':scope>.um')?.remove();
-    const ch = [...box.querySelectorAll(':scope>.chip')], n = ch.length; if (n < 4) return;
-    const oben = ch.map(x => x.offsetTop), letzte = oben[n - 1], davor = oben[n - 2];
-    if (letzte === davor || oben.filter(t => t === davor).length < 3) return;
-    const um = document.createElement('i'); um.className = 'um'; box.insertBefore(um, ch[n - 2]);
+  document.querySelectorAll('.chips:not(.ins)').forEach(box => {
+    box.querySelectorAll(':scope>.um').forEach(u => u.remove());
+    const ch = [...box.querySelectorAll(':scope>.chip')], n = ch.length, W = box.clientWidth; if (n < 2 || !W) return;
+    ch.forEach(x => x.style.flex = 'none');
+    const gap = parseFloat(getComputedStyle(box).columnGap) || 0, w = ch.map(x => Math.min(W, x.getBoundingClientRect().width + .1));
+    // So wenige Zeilen wie möglich, darin gleichmäßig verteilt; jede Breite wächst mit der Länge des Wortes
+    const best = Array(n + 1).fill(null); best[n] = { z: 0, k: 0 };
+    for (let a = n - 1; a >= 0; a--) for (let e = a, sum = 0; e < n; e++) {
+      sum += w[e]; const frei = W - gap * (e - a); if (e > a && sum > frei) break;
+      const r = best[e + 1], z = r.z + 1, k = r.k + (frei / sum) ** 2, b = best[a];
+      if (!b || z < b.z || (z === b.z && k < b.k)) best[a] = { z, k, e: e + 1 };
+    }
+    ch.forEach((x, i) => x.style.flex = `${w[i]} 1 auto`);
+    for (let a = best[0].e; a < n; a = best[a].e) { const um = document.createElement('i'); um.className = 'um'; box.insertBefore(um, ch[a]); }
   });
 }
 window.addEventListener('resize', zeilen);
+// Kleiner Balken rechts an allem, was sich scrollen lässt (iPadOS zeigt den eigenen nur während des Scrollens)
+const SCROLL = '.wrap,.pg,.zseite,.zseite>.card,.sheet,.kliste,.side';
+function scrollBalken() {
+  scrollBalken.an = 0;
+  document.querySelectorAll('.extra').forEach(x => x.classList.toggle('zu', x.clientHeight < 130));
+  const box = $('#balken'), zu = $('#modal').hidden; let html = '';
+  document.querySelectorAll(SCROLL).forEach(el => {
+    const z = el.clientHeight, g = el.scrollHeight, imM = !!el.closest('#modal'); if (g - z < 6 || z < 40 || imM === zu) return;
+    const st = getComputedStyle(el); if (!/auto|scroll/.test(st.overflowY) || st.visibility === 'hidden') return;
+    const b = el.getBoundingClientRect(), w = !imM && !el.matches('.wrap,.side') && el.closest('.wrap')?.getBoundingClientRect();
+    const von = Math.max(b.top, w ? w.top : 0) + 4, bis = Math.min(b.bottom, w ? w.bottom : innerHeight) - 4, h = Math.max(28, (bis - von) * z / g); if (bis - von < 40) return;
+    const x = el.matches('.kliste,.side') ? b.right - 8 : b.right - parseFloat(st.paddingRight) + 6;
+    html += `<i style="left:${x}px;top:${von + (bis - von - h) * Math.min(1, Math.max(0, el.scrollTop / (g - z)))}px;height:${h}px;z-index:${imM ? 60 : el.matches('.kliste') ? 6 : 4}"></i>`;
+  });
+  box.innerHTML = html;
+}
+const balkenBald = () => { scrollBalken.an ||= requestAnimationFrame(scrollBalken); };
+['#app', '#modal'].forEach(x => new MutationObserver(balkenBald).observe($(x), { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] }));
+document.addEventListener('scroll', balkenBald, true); document.addEventListener('load', balkenBald, true); window.addEventListener('resize', balkenBald);
 let letzterOrt = '';
 function go(view) { ui.view = view; ui.keep = ''; letzterOrt = ''; render(); }
 
@@ -1245,7 +1299,7 @@ const ACT = {
   async editKunde() {
     const k = curKunde(); if (!k) return; const a = k.adr || { str: '', plz: '', ort: '' }, n = k.list.length, fertig = k.list.filter(c => c.closed?.at).length;
     const r = await modal(`<h2>Kunde bearbeiten</h2>${kundeFelder({ ...k, adr: a })}
-      ${n ? `<div class="small muted">Firma und Adresse gelten für ${nOf(n, 'Einsatz', 'alle ' + n + ' Einsätze')} dieses Kunden.</div>` : ''}
+      ${n ? `<div class="small muted">Firma und Adresse gelten für ${n === 1 ? '1 Einsatz' : `alle ${n} Einsätze`} dieses Kunden.</div>` : ''}
       <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok" data-req="kunde">Speichern</button></div>
       <button class="btn sec bad-l" data-m="del">Kunde löschen</button>`);
     if (!r) return;
@@ -1275,12 +1329,14 @@ const ACT = {
   },
   open(ds) { ui.caseId = ds.id; ui.search = ''; ui.filter = 'alle'; ui.selecting = false; ui.selected.clear(); ui.ctab = 'dev'; ui.rtab = 'bericht'; go('case'); },
   async delOld(ds) { if (!confirm('Testeinsatz aus Version 0.1 löschen?')) return; for (const p of await DB.all('photos')) if (p.caseId === ds.id) await DB.del('photos', p.id); await DB.del('cases', ds.id); cases = cases.filter(x => x.id !== ds.id); render(); },
+  telDazu(ds, b) { const m = b.closest('.kt').lastElementChild; m.insertAdjacentHTML('beforebegin', mehrTel(ds.k)); m.previousElementSibling.querySelector('input').focus(); },
+  telWeg(ds, b) { b.closest('.mehrtel').remove(); },
   pickArt(ds) { document.querySelectorAll('#nc-art .chip').forEach(b => b.classList.toggle('on', b.dataset.k === ds.k)); },
   // Ausgewählter Kunde gilt ganz: alle Felder kommen von ihm, auch leere
   pickKunde(ds) {
     const k = kundenListe().find(k => k.key === ds.k); if (!k) return; const set = (id, v) => { $('#nc-' + id).value = v || ''; };
     set('kunde', k.kunde); ['str', 'plz', 'ort'].forEach(f => set(f, k.adr?.[f])); set('land', k.land);
-    KONTAKTE.forEach(([n]) => ['name', 'tel'].forEach(f => set(`${n}-${f}`, k[n]?.[f]))); $('#nc-kunde').blur(); kundenZu();
+    KONTAKTE.forEach(([n]) => { $(`[data-kt=${n}]`).outerHTML = kontaktFelder(n, k[n]); }); $('#nc-kunde').blur(); kundenZu();
   },
   newCase(ds) { const k = ds.k && kundenListe().find(k => k.key === ds.k); ui.prefill = k ? { kunde: k.kunde, land: k.land, adr: k.adr, kontakt: k.kontakt, resp: k.resp } : null; go('newcase'); },
   async createCase() {
@@ -1622,7 +1678,7 @@ document.addEventListener('change', async e => {
   if (el.dataset.kunde !== undefined) {
     const t = kundenListe().filter(k => k.kunde.trim().toLowerCase() === el.value.trim().toLowerCase()), k = t[0]; if (t.length !== 1) return; el.value = k.kunde;   // mehrere Orte: nur über die Liste
     const set = (id, v) => { const i = $('#nc-' + id); if (v && !i.value.trim()) i.value = v; };
-    ['str', 'plz', 'ort'].forEach(f => set(f, k.adr?.[f])); set('land', k.land); KONTAKTE.forEach(([n]) => ['name', 'tel'].forEach(f => set(`${n}-${f}`, k[n]?.[f]))); return;
+    ['str', 'plz', 'ort'].forEach(f => set(f, k.adr?.[f])); set('land', k.land); KONTAKTE.forEach(([n]) => { const b = $(`[data-kt=${n}]`); if (![...b.querySelectorAll('input')].some(i => i.value.trim())) b.outerHTML = kontaktFelder(n, k[n]); }); return;
   }
   if (el.dataset.iv !== undefined) {
     const c = cur(), d = curDev(); d.interval = +el.value; c.intervals = c.intervals || { def: 12, byFam: {} }; (c.intervals.bySn = c.intervals.bySn || {})[d.sn] = d.interval;
@@ -1716,9 +1772,10 @@ async function importCE(file) {
 }
 
 /* ------------------------------------------------------------ Teilen */
+// Nur die Datei teilen, ohne `title`: iPadOS legt den Titel sonst beim Sichern als zusätzliche Textdatei ab
 async function shareFile(blob, name, type) {
   const file = new File([blob], name, { type });
-  if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: name }); return true; } catch (e) { if (e.name === 'AbortError') return false; } }
+  if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file] }); return true; } catch (e) { if (e.name === 'AbortError') return false; } }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
   return true;

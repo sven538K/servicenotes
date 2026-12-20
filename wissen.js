@@ -109,7 +109,7 @@ const REP = {
       erg: () => `<div class="erg">${['ok', 'note', 'fail'].map(x => `<button class="gr ${r.erg === x ? PILLE[x][0] : ''}" ${locked ? 'disabled' : ''} data-act="repErg" data-v="${x}">${ICON[PILLE[x][1]]}${REP_STATUS[x]}</button>`).join('')}</div>
         ${r.erg && r.erg !== 'fail' ? lernFeld('test', 'Wie hast du getestet?', r.test, d, locked) : ''}${r.erg && r.erg !== 'ok' ? lernFeld('rest', r.erg === 'fail' ? 'Wie geht es weiter?' : 'Was ist noch eingeschränkt?', r.rest, d, locked) : ''}` };
     return `<div class="geraet rep"><div class="card gh"><div class="row"><div class="grow"><h2>${esc(d.sn)}</h2><div class="small muted">${[d.typ, d.linie, caseTxt(c, d)].filter(Boolean).map(esc).join(' · ')}</div></div>${locked ? badge(devStatus(c, d), c) : `<button class="trash" data-act="delDev" aria-label="Gerät löschen">${ICON.trash}</button>`}</div></div>
-      <div class="mitte"><div class="card step-now"><div class="row"><span class="dot now">${i + 1}</span><h2 class="grow">${REP_SCHRITTE[i][1]}</h2></div>${L[k]()}</div></div><div class="card gl">${pg(`rep-${d.id}`, liste, 'sts')}</div></div>`;
+      <div class="mitte"><div class="card step-now"><div class="row"><span class="dot now">${i + 1}</span><h2 class="grow">${REP_SCHRITTE[i][1]}</h2></div>${L[k]()}</div>${extra(c, d)}</div><div class="card gl">${pg(`rep-${d.id}`, liste, 'sts')}</div></div>`;
   },
   foot(c, d) {
     const i = REP_SCHRITTE.findIndex(([x]) => x === ui.rs), miss = repFehlt(ui.rs, d), alle = REP.missing(c, d), next = REP_SCHRITTE[i + 1];
