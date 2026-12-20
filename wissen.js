@@ -291,7 +291,16 @@ async function editVerlassen() {
   if (e.dirty && !await modal(`<h2>Nicht gespeichert</h2><div>Deine Änderungen gehen verloren.</div><div class="grid2"><button class="btn sec" data-m="cancel">Weiter bearbeiten</button><button class="btn bad" data-m="ok">Verwerfen</button></div>`)) return false;
   for (const id of e.neu) await DB.del('photos', id); ui.edit = null; return true;
 }
+// Fragt nach und löscht einen Eintrag samt Fotos. true = gelöscht
+async function wisWeg(k, x, fotos = []) {
+  if (!await modal(`<h2>${WIS_NAME[k][0]} löschen?</h2><div><b>${esc([x[WIS_NAME[k][1]], x.groesse].filter(Boolean).join(' · '))}</b></div><div class="small muted">Das lässt sich nicht rückgängig machen.</div><div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn bad" data-m="ok">Löschen</button></div>`)) return false;
+  wissen[k] = wissen[k].filter(y => y.id !== x.id); saveWissen();
+  for (const id of new Set([...x.photos, ...fotos])) await DB.del('photos', id);
+  return true;
+}
 Object.assign(ACT, {
+  // Lange drücken auf Werkzeug oder Ersatzteil
+  async wisHold(ds) { const x = wissen[ds.k].find(x => x.id === ds.id); if (x && await wisWeg(ds.k, x)) { render(); toast('Gelöscht'); } },
   neuEdit(ds) {
     const c = ui.view === 'pack' && cur(), fams = c ? packFams(c) : ds.fam ? [ds.fam] : [], basis = { id: uid(), photos: [] };
     editStart(ds.k, ds.k === 'tipps' ? { ...basis, titel: '', text: '', fams, problem: ds.p || '' } : ds.k === 'werkzeug' ? { ...basis, name: '', groesse: '', notiz: '', fams, arten: [], bis: '' } : ds.k === 'ersatz' ? { ...basis, name: '', nr: '', notiz: '', fams } : { ...basis, tag: today(), typ: '', sn: '', problem: '', ursache: '', mass: [], teile: [], erg: 'ok' }, null);
@@ -313,10 +322,7 @@ Object.assign(ACT, {
     editEnde(); toast('Gespeichert');
   },
   async editWeg() {
-    const { k, alt, o } = ui.edit, n = WIS_NAME[k][0];
-    if (!await modal(`<h2>${n} löschen?</h2><div><b>${esc(alt[WIS_NAME[k][1]])}</b></div><div class="small muted">Das lässt sich nicht rückgängig machen.</div><div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn bad" data-m="ok">Löschen</button></div>`)) return;
-    wissen[k] = wissen[k].filter(x => x.id !== alt.id); saveWissen();
-    for (const id of new Set([...alt.photos, ...o.photos, ...ui.edit.neu])) await DB.del('photos', id);
+    const { k, alt, o, neu } = ui.edit; if (!await wisWeg(k, alt, [...o.photos, ...neu])) return;
     const b = ui.edit.back; ui.edit = null; if (b.view === 'fall') { ui.fall = null; go('wissen'); } else go(b.view); toast('Gelöscht');
   }
 });
@@ -334,14 +340,14 @@ V.werkzeug = () => {
   const alle = wissen.werkzeug, l = werkSort(alle.filter(w => (!ui.wfam || !w.fams.length || w.fams.includes(ui.wfam)) && hit(w.name, w.groesse, w.notiz)));
   return shell(`<div class="row"><h1 class="grow">Werkzeug</h1><button class="btn sec" data-act="kat">Katalog</button><button class="btn pri" data-act="neuEdit" data-k="werkzeug" data-fam="${ui.wfam || ''}">+ Werkzeug</button></div>
     ${alle.length ? `<div class="row suchzeile"><div class="grow">${searchBox('Werkzeug suchen')}</div><div class="fsel">${famSelect('wfam', ui.wfam, 'Alle Geräte')}</div></div>
-    ${pg('werk', l.map(w => { const s = kalStand(w); return `<button class="card case" data-act="edit" data-k="werkzeug" data-id="${w.id}">${bildKlein(w)}<div class="main"><b>${esc(w.name)}</b>${w.groesse ? `<div class="small">${esc(w.groesse)}</div>` : ''}<div class="small muted">${esc(w.fams.length ? w.fams.map(famName).join(', ') : 'Alle Geräte')}</div></div>${s ? `<span class="badge ${s[0]}">${s[1]}</span>` : ''}</button>`; }).join('') || '<div class="card muted">Keine Treffer.</div>', 'cols')}` : leer('tool', 'Noch kein Werkzeug')}`);
+    ${pg('werk', l.map(w => { const s = kalStand(w); return `<button class="card case" data-act="edit" data-hold="wisHold" data-k="werkzeug" data-id="${w.id}">${bildKlein(w)}<div class="main"><b>${esc(w.name)}</b>${w.groesse ? `<div class="small">${esc(w.groesse)}</div>` : ''}<div class="small muted">${esc(w.fams.length ? w.fams.map(famName).join(', ') : 'Alle Geräte')}</div></div>${s ? `<span class="badge ${s[0]}">${s[1]}</span>` : ''}</button>`; }).join('') || '<div class="card muted">Keine Treffer.</div>', 'cols')}` : leer('tool', 'Noch kein Werkzeug')}`);
 };
 // Ersatzteile: eigene Liste, beim Eintragen am Gerät nur noch antippen
 V.ersatz = () => {
   const alle = wissen.ersatz, z = teilZahl(), l = [...alle].sort((a, b) => a.name.localeCompare(b.name, 'de', { numeric: true })).filter(e => (!ui.efam || !e.fams.length || e.fams.includes(ui.efam)) && hit(e.name, e.nr, e.notiz));
   return shell(`<div class="row"><h1 class="grow">Ersatzteile</h1><button class="btn pri" data-act="neuEdit" data-k="ersatz" data-fam="${ui.efam || ''}">+ Ersatzteil</button></div>
     ${alle.length ? `<div class="row suchzeile"><div class="grow">${searchBox('Name oder Nummer')}</div><div class="fsel">${famSelect('efam', ui.efam, 'Alle Geräte')}</div></div>
-    ${pg('ersatz', l.map(e => { const n = z.get(teilKey(e)); return `<button class="card case" data-act="edit" data-k="ersatz" data-id="${e.id}">${bildKlein(e, 'teil')}<div class="main"><b>${esc(e.name)}</b>${e.nr ? `<div class="small">${esc(e.nr)}</div>` : ''}<div class="small muted">${esc(e.fams.length ? e.fams.map(famName).join(', ') : 'Alle Geräte')}</div></div>${n ? `<span class="badge b-open">${mal(n)} verbaut</span>` : ''}</button>`; }).join('') || '<div class="card muted">Keine Treffer.</div>', 'cols')}` : leer('teil', 'Noch keine Ersatzteile')}`);
+    ${pg('ersatz', l.map(e => { const n = z.get(teilKey(e)); return `<button class="card case" data-act="edit" data-hold="wisHold" data-k="ersatz" data-id="${e.id}">${bildKlein(e, 'teil')}<div class="main"><b>${esc(e.name)}</b>${e.nr ? `<div class="small">${esc(e.nr)}</div>` : ''}<div class="small muted">${esc(e.fams.length ? e.fams.map(famName).join(', ') : 'Alle Geräte')}</div></div>${n ? `<span class="badge b-open">${mal(n)} verbaut</span>` : ''}</button>`; }).join('') || '<div class="card muted">Keine Treffer.</div>', 'cols')}` : leer('teil', 'Noch keine Ersatzteile')}`);
 };
 /* Katalog KNIPEX/Wera (katalog.js): nur zum Aussuchen, ins eigene Werkzeug kommt erst, was gespeichert wird.
    Keine Herstellerfotos (Urheberrecht), dafür der Link zur Produktseite. KATALOG = { knipex | wera: [[Name, Adresse, [[Nummer, Größe]]]] } */

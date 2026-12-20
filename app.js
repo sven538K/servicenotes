@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.17.0';
+const APP_VERSION = '0.17.1';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
