@@ -47,6 +47,8 @@ button,.chip,.tabs,.lbl{-webkit-user-select:none;user-select:none}
 .side span{letter-spacing:-.02em}
 .side button.on{color:var(--text);font-weight:700;border-left-color:var(--accent)}
 .side button[data-view=settings]{margin-top:auto}
+.side .trenn{position:relative;margin-top:9px} .side .trenn::before{content:'';position:absolute;top:-5px;left:13px;right:13px;border-top:1px solid var(--line)}
+.chip small{margin-left:6px;font-size:13px;font-weight:400;opacity:.65}
 .side .ver{font-size:9px;color:#8A8A8A;text-align:center;padding:2px 3px 6px 0}
 
 /* Bausteine */
@@ -391,7 +393,7 @@ button.card{border:0;width:100%;text-align:left;color:var(--text)} button.st{bor
   .fill,.voll,.neben,.haelften,.geraet,.zseite,.halb2,.pmi{flex:0 0 auto!important;min-height:0} .pg{flex:0 0 auto!important;min-height:0;overflow:visible}
   .neben>.fill{min-height:0} .haelften{grid-template-rows:auto} .geraet{grid-template-rows:auto} .zseite{overflow:visible} .zseite .pg.cols{height:auto}
   .pg .lbl.sechead{position:static} .leer{min-height:180px}
-  .side [data-view=archiv],.side [data-view=kunden],.side [data-view=werkzeug],.side [data-view=settings],.side .ver{display:none} .side .mehr{display:flex}
+  .side .neb,.side .ver{display:none} .side .trenn{margin-top:0} .side .trenn::before{display:none} .side .mehr{display:flex}
   .pg.devs,.voll .pg.devs{grid-template-columns:minmax(0,1fr)} .pmi{display:flex;flex-direction:column} .pmi-w{display:block} .pmi-l{display:none}
   .bar{min-height:0;padding-top:8px;padding-bottom:calc(8px + var(--safe-bot));gap:8px;flex-wrap:wrap} .bar .btn{padding-inline:14px} .bar .hint{font-size:14px}
   .fsel{width:150px} #modal .sheet{padding:16px}
@@ -433,7 +435,7 @@ h1,h2{overflow-wrap:anywhere} .wrap-r>h2.grow{flex:1 1 220px}
 #balken i{position:fixed;width:4px;border-radius:2px;background:#8A8A8A;pointer-events:none}
 .wrap,.pg,.zseite,.zseite>.card,.sheet,.kliste,.side{scrollbar-width:none} .wrap::-webkit-scrollbar,.pg::-webkit-scrollbar,.zseite::-webkit-scrollbar,.zseite>.card::-webkit-scrollbar,.sheet::-webkit-scrollbar,.kliste::-webkit-scrollbar,.side::-webkit-scrollbar{display:none}
 /* Schrittnamen ganz ausschreiben */
-.pg.sts,.extra .pg{grid-auto-rows:max-content}
+.pg.sts,.pg.devs,.extra .pg{grid-auto-rows:max-content}
 .gl .st .main>div{white-space:normal;overflow:visible;overflow-wrap:anywhere;line-height:1.25}
 .gh .row{flex-wrap:wrap} .gh .row>.grow{flex:1 1 110px}
 /* Querformat: freie Fläche unter dem Schritt */
@@ -455,3 +457,9 @@ h1,h2{overflow-wrap:anywhere} .wrap-r>h2.grow{flex:1 1 220px}
 }
 @media (max-width:600px),(max-height:500px){ .kt,.form .kt,.kf{grid-template-columns:minmax(0,1fr)} .kt>:last-child:nth-child(n),.form .kt>:last-child:nth-child(n){grid-column:auto} }
 .kon.viel{flex-wrap:wrap} .kon.viel>.grow{flex:1 1 100%} .kon .btn{overflow-wrap:anywhere;min-width:0} .kon.viel .btn{flex:1 1 auto}
+/* Reparatur, Schritt „Problem“: quer steht das Foto daneben */
+.rp{display:flex;flex-direction:column;gap:var(--g2)}
+@media (orientation:landscape) and (min-width:900px) and (min-height:501px){ .rp{display:grid;grid-template-columns:minmax(0,1fr) 200px;align-items:start} }
+/* Knapp zu hoch: etwas enger statt scrollen (passend() in app.js) */
+.wrap.knapp{--g2:9px;--h:44px;padding-block:10px} .knapp .card{padding-block:10px} .knapp .stack{gap:9px} .knapp .chips{gap:6px} .knapp .chip{min-height:38px;padding-block:3px} .knapp .tabs{min-height:0}
+.knapp .ph,.knapp .slot{aspect-ratio:auto;height:92px} .knapp .ph img{height:100%;object-fit:cover} .knapp textarea.inp{min-height:0;height:64px}

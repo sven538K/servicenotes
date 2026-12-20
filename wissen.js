@@ -6,15 +6,20 @@
 /* ------------------------------------------------------------ Speicher: localStorage sn-wissen, Fotos in IndexedDB mit caseId 'wissen'
    tipps: { id, at, titel, text, fams, problem, photos }   werkzeug: { id, at, name, groesse, notiz, fams, arten, bis, photos }
    faelle (von Hand nachgetragen): { id, at, tag, typ, sn, problem, ursache, mass, teile, erg, photos }
+   ersatz (eigene Ersatzteile zum Auswählen): { id, at, name, nr, notiz, fams, photos }
    alias: 'feld|text' → neuer Text (umbenannt/zusammengelegt) oder '' (als Knopf gelöscht). Einträge in Einsätzen ändern sich dadurch nie. */
-const WIS_LISTEN = ['tipps', 'werkzeug', 'faelle'];
+const WIS_LISTEN = ['tipps', 'werkzeug', 'faelle', 'ersatz'];
 const txt_ = v => typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '';
 const liste_ = v => (Array.isArray(v) ? v : []).map(txt_).filter(Boolean);
+// Im Wissen zählt nur die Produktreihe: alle CENTERWAVE sind ein Gerätetyp, auch wenn sie eigene Checklisten haben
+const wisFam = id => /^centerwave/.test(id || '') ? 'centerwave' : id;
+const fams_ = v => [...new Set(liste_(v).map(wisFam))];
 const teile_ = v => (Array.isArray(v) ? v : []).filter(p => p && txt_(p.name)).map(p => ({ name: txt_(p.name), qty: Math.max(1, +p.qty || 1) }));
 // Fremde oder kaputte Dateien: nur bekannte Felder in der richtigen Form übernehmen
 const WIS_FORM = {
-  tipps: x => ({ titel: txt_(x.titel), text: txt_(x.text), fams: liste_(x.fams), problem: txt_(x.problem) }),
-  werkzeug: x => ({ name: txt_(x.name), groesse: txt_(x.groesse), notiz: txt_(x.notiz), fams: liste_(x.fams), arten: liste_(x.arten), bis: /^\d{4}-\d\d-\d\d$/.test(x.bis) ? x.bis : '' }),
+  tipps: x => ({ titel: txt_(x.titel), text: txt_(x.text), fams: fams_(x.fams), problem: txt_(x.problem) }),
+  werkzeug: x => ({ name: txt_(x.name), groesse: txt_(x.groesse), notiz: txt_(x.notiz), fams: fams_(x.fams), arten: liste_(x.arten), bis: /^\d{4}-\d\d-\d\d$/.test(x.bis) ? x.bis : '' }),
+  ersatz: x => ({ name: txt_(x.name), nr: txt_(x.nr), notiz: txt_(x.notiz), fams: fams_(x.fams) }),
   faelle: x => ({ tag: /^\d{4}-\d\d-\d\d$/.test(x.tag) ? x.tag : today(), typ: txt_(x.typ), sn: txt_(x.sn), problem: txt_(x.problem), ursache: txt_(x.ursache), mass: liste_(x.mass), teile: teile_(x.teile), erg: ['ok', 'note', 'fail'].includes(x.erg) ? x.erg : 'ok' })
 };
 const wisForm = (k, x) => ({ id: x.id, at: +x.at || 1, ...WIS_FORM[k](x), photos: liste_(x.photos) });
@@ -34,9 +39,18 @@ function wissenEinspielen(p, w) {
 }
 
 /* ------------------------------------------------------------ Fälle zählen, Knöpfe ableiten */
-const famJetzt = typ => familyOf({ checklist: CHECKLIST }, typ);
-const famListe = () => [...(CHECKLIST.families || []), ...(CHECKLIST.families?.length ? [] : [CHECKLIST.fallback])].filter(Boolean);
-const famName = id => [...(CHECKLIST.families || []), CHECKLIST.fallback].find(f => f?.id === id)?.name || 'Andere Geräte';
+// Gerätetypen ohne eigene Checkliste, nur für Wissen, Tipps und Werkzeug
+const FAM_EXTRA = [{ id: 'purityscanner', name: 'PURITY SCANNER', match: 'PURITY' }, { id: 'glasscontrol', name: 'GLASS CONTROL', match: 'GLASS' }];
+const famJetzt = typ => FAM_EXTRA.find(f => String(typ || '').toUpperCase().includes(f.match))?.id || wisFam(familyOf({ checklist: CHECKLIST }, typ));
+function famListe() {
+  const m = new Map();
+  (CHECKLIST.families?.length ? CHECKLIST.families : [CHECKLIST.fallback]).filter(Boolean).forEach(f => {
+    const id = wisFam(f.id), e = m.get(id);
+    if (e) e.steps = [...e.steps, ...(f.steps || [])]; else m.set(id, { id, name: id === 'centerwave' ? 'CENTERWAVE' : f.name, steps: f.steps || [] });
+  });
+  return [...m.values(), ...FAM_EXTRA];
+}
+const famName = id => famListe().find(f => f.id === wisFam(id))?.name || (CHECKLIST.fallback?.id === id && CHECKLIST.fallback.name) || 'Andere Geräte';
 const norm = s => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
 const kurz = s => String(s || '').trim().replace(/\s+/g, ' ');
 function kanon(feld, t) { t = kurz(t); for (let i = 0; i < 5; i++) { const n = wissen.alias[feld + '|' + norm(t)]; if (!n || norm(n) === norm(t)) return n || t; t = n; } return t; }
@@ -98,14 +112,14 @@ const REP = {
     const liste = REP_SCHRITTE.map(([x, n], j) => { const fertig = x === 'suche' ? r.suche.length : !repFehlt(x, d).length;
       return `<button class="st ${x === k ? 'now' : ''}" data-act="repGo" data-k="${x}"><span class="dot ${x === k ? 'now' : fertig ? 'ok' : 'leer_'}">${x === k || !fertig ? j + 1 : ICON.check}</span><div class="main"><div>${n}</div>${kurzTxt[x] ? `<div class="small muted">${esc(kurzTxt[x])}</div>` : ''}</div></button>`; }).join('');
     const L = { problem: () => { const g = gleichesProblem(fam, r.problem).filter(f => f.id !== d.id), urs = zaehlen(g, 'ursache')[0];
-        return lernFeld('problem', 'Was ist das Problem?', r.problem, d, locked)
+        return '<div class="rp"><div class="stack">' + lernFeld('problem', 'Was ist das Problem?', r.problem, d, locked)
           + (g.length ? `<div class="row hinweisbox"><div class="grow"><b>Schon ${mal(g.length)} gehabt</b>${urs ? `<div class="small">Meistens: ${esc(urs.t)}</div>` : ''}</div><button class="btn sec kl" data-act="problemAuf" data-fam="${fam}" data-p="${esc(kanon('problem', r.problem))}">Ansehen</button></div>` : '')
-          + `<div class="field">Foto vom Ist-Zustand (Pflicht)${r.noPhoto?.on && !(r.photos || []).length ? '' : photoGrid(r.photos, r.noPhoto?.on ? 0 : 1, 'rep', locked)}</div>${!locked && !(r.photos || []).length ? noPhotoBox(r.noPhoto, 'rep') : ''}`; },
+          + `</div><div class="stack"><div class="field">Foto vom Ist-Zustand (Pflicht)${r.noPhoto?.on && !(r.photos || []).length ? '' : photoGrid(r.photos, r.noPhoto?.on ? 0 : 1, 'rep', locked)}</div>${!locked && !(r.photos || []).length ? noPhotoBox(r.noPhoto, 'rep') : ''}</div></div>`; },
       suche: () => `${locked ? '' : '<div class="small muted">Nur, was dich weitergebracht hat.</div>'}${r.suche.length ? `<div class="stack eng">${r.suche.map((x, n) => `<div class="row part"><b class="grow">${esc(x.t)}</b><button class="gr ${x.ok ? 'ok' : 'nok'}" ${locked ? 'disabled' : ''} data-act="sucheUm" data-i="${n}">${x.ok ? ICON.check + 'In Ordnung' : ICON.x + 'Nicht i. O.'}</button>${locked ? '' : `<button class="btn sec eck" data-act="repWeg" data-f="suche" data-i="${n}" aria-label="Entfernen">✕</button>`}</div>`).join('')}</div>` : ''}
         ${lernListe('suche', 'Was hast du geprüft?', d, locked)}${r.suche.length ? `<div class="row"><b class="grow">Fehlersuche im Bericht</b><button class="sw ${r.imBericht ? 'on' : ''}" ${locked ? 'disabled' : ''} data-act="sucheBericht" role="switch" aria-checked="${!!r.imBericht}" aria-label="Fehlersuche im Bericht"></button></div>` : ''}`,
       ursache: () => lernFeld('ursache', 'Was war die Ursache?', r.ursache, d, locked, [NICHT_GEFUNDEN]),
       mass: () => `${r.mass.length ? `<div class="stack eng">${r.mass.map((x, n) => `<div class="row part"><b class="grow">${esc(x)}</b>${locked ? '' : `<button class="btn sec eck" data-act="repWeg" data-f="mass" data-i="${n}" aria-label="Entfernen">✕</button>`}</div>`).join('')}</div>` : ''}${lernListe('mass', 'Was hast du gemacht?', d, locked)}
-        <h2>Ersatzteile</h2>${r.teile.length ? `<div class="stack eng">${r.teile.map((p, n) => `<div class="row part"><b class="grow">${esc(p.name)}</b>${locked ? `<b>${p.qty}</b>` : `<button class="btn sec eck" data-act="repQty" data-i="${n}" data-d="-1" aria-label="Weniger">−</button><b class="anz">${p.qty}</b><button class="btn sec eck" data-act="repQty" data-i="${n}" data-d="1" aria-label="Mehr">+</button><button class="btn sec eck" data-act="repWeg" data-f="teile" data-i="${n}" aria-label="Entfernen">✕</button>`}</div>`).join('')}</div>` : ''}${lernListe('teil', 'Welche Teile? (optional)', d, locked)}`,
+        <h2>Ersatzteile</h2>${r.teile.length ? `<div class="stack eng">${r.teile.map((p, n) => `<div class="row part">${teilName(p)}${locked ? `<b>${p.qty}</b>` : `<button class="btn sec eck" data-act="repQty" data-i="${n}" data-d="-1" aria-label="Weniger">−</button><b class="anz">${p.qty}</b><button class="btn sec eck" data-act="repQty" data-i="${n}" data-d="1" aria-label="Mehr">+</button><button class="btn sec eck" data-act="repWeg" data-f="teile" data-i="${n}" aria-label="Entfernen">✕</button>`}</div>`).join('')}</div>` : ''}${lernListe('teil', 'Welche Teile? (optional)', d, locked)}`,
       erg: () => `<div class="erg">${['ok', 'note', 'fail'].map(x => `<button class="gr ${r.erg === x ? PILLE[x][0] : ''}" ${locked ? 'disabled' : ''} data-act="repErg" data-v="${x}">${ICON[PILLE[x][1]]}${REP_STATUS[x]}</button>`).join('')}</div>
         ${r.erg && r.erg !== 'fail' ? lernFeld('test', 'Wie hast du getestet?', r.test, d, locked) : ''}${r.erg && r.erg !== 'ok' ? lernFeld('rest', r.erg === 'fail' ? 'Wie geht es weiter?' : 'Was ist noch eingeschränkt?', r.rest, d, locked) : ''}` };
     return `<div class="geraet rep"><div class="card gh"><div class="row"><div class="grow"><h2>${esc(d.sn)}</h2><div class="small muted">${[d.typ, d.linie, caseTxt(c, d)].filter(Boolean).map(esc).join(' · ')}</div></div>${locked ? badge(devStatus(c, d), c) : `<button class="trash" data-act="delDev" aria-label="Gerät löschen">${ICON.trash}</button>`}</div></div>
@@ -127,8 +141,31 @@ function lernChips(feld, d, wert, fest = []) {
 }
 const lernFeld = (feld, label, wert, d, locked, fest = []) => locked ? `<div class="field">${label}<div class="quote">${esc(wert) || '–'}</div></div>`
   : `<label class="field">${label}<input class="inp" data-bind="rep.${feld}" data-lern="${feld}" data-fest="${esc(fest.join('|'))}" value="${esc(wert)}" placeholder="Tippen oder unten auswählen" autocomplete="off"></label><div class="chips" data-kn="${feld}">${lernChips(feld, d, wert || '', fest)}</div>`;
+// Ersatzteile: eigene Liste zuerst (oft verbaute vorn), dann Gelerntes und die Vorschläge aus der Checklisten-Datei.
+// feld 'teil' = Reparatur, 'part' = Teile-Schritt der Checkliste
+const teilKey = p => norm(p.name) + '|' + norm(p.nr);
+const teilZahl = () => { const m = new Map(); [...cases.filter(c => c.v === 2).flatMap(c => c.devices.flatMap(d => partsOf(c, d))), ...wissen.faelle.flatMap(f => f.teile)].forEach(p => m.set(teilKey(p), (m.get(teilKey(p)) || 0) + 1)); return m; };
+const ersatzFuer = fam => { const z = teilZahl(); return wissen.ersatz.filter(e => !e.fams.length || e.fams.includes(fam)).sort((a, b) => (z.get(teilKey(b)) || 0) - (z.get(teilKey(a)) || 0) || a.name.localeCompare(b.name, 'de', { numeric: true })); };
+function teilChips(feld, d, q) {
+  const fam = famJetzt(d.typ), ws = norm(q).split(' ').filter(Boolean), eig = ersatzFuer(fam), da = new Set(wissen.ersatz.map(e => norm(e.name)));
+  const l = [...eig.filter(e => { const t = norm([e.name, e.nr, e.notiz].join(' ')); return ws.every(w => t.includes(w)); }), ...lernen('teil', fam, d.rep?.problem, q).filter(e => !da.has(norm(e.t))).map(e => ({ name: e.t, nr: '' }))];
+  const alle = ui.teilAlle === d.id, n = alle || l.length <= MAX_KN() ? l.length : MAX_KN() - 1;
+  return l.slice(0, n).map(e => `<button class="chip" data-act="${feld === 'part' ? 'partAdd' : 'repAdd'}" data-f="${feld}" data-v="${esc(e.name)}" data-nr="${esc(e.nr)}">+ ${esc(e.name)}${e.nr ? `<small>${esc(e.nr)}</small>` : ''}</button>`).join('') + (n < l.length ? `<button class="chip" data-act="teilAlle" data-f="${feld}">Alle ${l.length} zeigen</button>` : '');
+}
+// Antippen oder eintippen: gleiches Teil zählt hoch. Frei Getipptes kommt von selbst in die eigene Liste
+function teilDazu(list, name, nr, neu) {
+  name = kurz(name); const fam = famJetzt(curDev().typ);
+  if (neu) {
+    const e = wissen.ersatz.find(x => norm(x.name) === norm(name)) || wissen.ersatz.find(x => x.nr && [norm(x.nr), norm(`${x.name} ${x.nr}`)].includes(norm(name)));
+    if (!e) { wissen.ersatz.push({ id: uid(), at: Date.now(), name, nr: '', notiz: '', fams: fam ? [fam] : [], photos: [] }); saveWissen(); toast('Unter Ersatzteile gemerkt'); }
+    else { name = e.name; nr = e.nr; if (e.fams.length && fam && !e.fams.includes(fam)) { e.fams.push(fam); e.at = Date.now(); saveWissen(); } }
+  }
+  const p = list.find(x => teilKey(x) === teilKey({ name, nr })); if (p) p.qty++; else list.push({ name, qty: 1, ...(nr ? { nr } : {}) });
+}
+const teilName = p => `<div class="grow"><b>${esc(p.name)}</b>${p.nr ? `<div class="small muted">${esc(p.nr)}</div>` : ''}</div>`;
 // Eine Liste: antippen fügt hinzu
 function listChips(feld, d, q) {
+  if (feld === 'teil' || feld === 'part') return teilChips(feld, d, q);
   const r = repOf(d), da = new Set((feld === 'suche' ? r.suche.map(x => x.t) : feld === 'mass' ? r.mass : []).map(norm));
   return lernen(feld, famJetzt(d.typ), r.problem, q).filter(e => !da.has(norm(e.t))).slice(0, MAX_KN()).map(e => `<button class="chip" data-act="repAdd" data-f="${feld}" data-v="${esc(e.t)}">+ ${esc(e.t)}</button>`).join('');
 }
@@ -146,12 +183,13 @@ Object.assign(ACT, {
   repAdd(ds) {
     const r = repOf(curDev()), t = kurz(ds.v); if (!t) return;
     if (versteckt(ds.f, t)) { delete wissen.alias[ds.f + '|' + norm(t)]; saveWissen(); }   // wieder benutzt: Knopf ist wieder da
-    if (ds.f === 'teil') { const p = r.teile.find(x => norm(x.name) === norm(t)); if (p) p.qty++; else r.teile.push({ name: t, qty: 1 }); }
+    if (ds.f === 'teil') teilDazu(r.teile, t, ds.nr, ds.neu);
     else if (ds.f === 'suche') { if (!r.suche.some(x => norm(x.t) === norm(t))) r.suche.push({ t, ok: true }); }
     else if (!r.mass.some(x => norm(x) === norm(t))) r.mass.push(t);
     repSave();
   },
-  repFrei(ds) { const v = $('#ln-' + ds.f)?.value || ''; if (!v.trim()) return; ACT.repAdd({ f: ds.f, v }); $('#ln-' + ds.f)?.focus(); },
+  repFrei(ds) { const v = $('#ln-' + ds.f)?.value || ''; if (!v.trim()) return; if (ds.f === 'part') ACT.partAdd({ v, neu: 1 }); else ACT.repAdd({ f: ds.f, v, neu: 1 }); $('#ln-' + ds.f)?.focus(); },
+  teilAlle(ds) { const d = curDev(); ui.teilAlle = d.id; document.querySelector(`[data-kn="${ds.f}"]`).innerHTML = teilChips(ds.f, d, $('#ln-' + ds.f)?.value || ''); zeilen(); },
   repWeg(ds) { repOf(curDev())[ds.f].splice(+ds.i, 1); repSave(); },
   repQty(ds) { const p = repOf(curDev()).teile[+ds.i]; p.qty = Math.max(1, p.qty + +ds.d); repSave(); },
   sucheUm(ds) { const x = repOf(curDev()).suche[+ds.i]; x.ok = !x.ok; repSave(); },
@@ -225,14 +263,15 @@ document.addEventListener('change', e => { const w = e.target.dataset.wahl; if (
 
 /* ------------------------------------------------------------ Anlegen und Bearbeiten: Tipp, Werkzeug, nachgetragener Fall
    ui.edit = { k: Liste, o: Entwurf, alt: gespeicherter Stand, neu: hier aufgenommene Fotos, back }. Gespeichert wird erst mit „Speichern“. */
-const WIS_NAME = { tipps: ['Tipp', 'titel'], werkzeug: ['Werkzeug', 'name'], faelle: ['Reparatur', 'problem'] };
+const WIS_NAME = { tipps: ['Tipp', 'titel'], werkzeug: ['Werkzeug', 'name'], faelle: ['Reparatur', 'problem'], ersatz: ['Ersatzteil', 'name'] };
 const famChips = o => `<div class="field">Für welche Geräte?<div class="chips"><button class="chip ${o.fams.length ? '' : 'on'}" data-act="editMulti" data-f="fams" data-v="">Alle Geräte</button>${famListe().map(f => `<button class="chip ${o.fams.includes(f.id) ? 'on' : ''}" data-act="editMulti" data-f="fams" data-v="${esc(f.id)}">${esc(f.name)}</button>`).join('')}</div></div>`;
 const eInp = (f, l, o, x = '') => `<label class="field">${l}<input class="inp" data-bind="edit.${f}" value="${esc(o[f])}" ${x}></label>`;
 const eText = (f, l, o, ph = '') => `<label class="field">${l}<textarea class="inp" data-bind="edit.${f}" placeholder="${ph}">${esc(o[f])}</textarea></label>`;
 const EF = {
   tipps: o => [`${eInp('titel', 'Überschrift (Pflicht)', o)}${eText('text', 'Tipp', o)}${famChips(o)}`, `${eInp('problem', 'Nur bei diesem Problem (optional)', o)}${o.fams.length === 1 && lernen('problem', o.fams[0], '', '').length ? `<div class="chips">${lernen('problem', o.fams[0], '', '').slice(0, MAX_KN()).map(e => `<button class="chip ${norm(e.t) === norm(o.problem) ? 'on' : ''}" data-act="editWert" data-f="problem" data-v="${esc(e.t)}">${esc(e.t)}</button>`).join('')}</div>` : ''}`],
-  werkzeug: o => [`${eInp('name', 'Name (Pflicht)', o)}${eInp('groesse', 'Größe oder Nummer', o)}${eText('notiz', 'Notiz', o)}`, `${famChips(o)}<div class="field">Für welche Einsätze?<div class="chips"><button class="chip ${o.arten.length ? '' : 'on'}" data-act="editMulti" data-f="arten" data-v="">Alle Einsätze</button>${Object.entries(ARTEN).filter(([k]) => artWaehlbar(k)).map(([k, a]) => `<button class="chip ${o.arten.includes(k) ? 'on' : ''}" data-act="editMulti" data-f="arten" data-v="${k}">${a.name}</button>`).join('')}</div></div>
+  werkzeug: o => [`<div class="grid2 kf">${eInp('name', 'Name (Pflicht)', o)}${eInp('groesse', 'Größe oder Nummer', o)}</div>${eText('notiz', 'Notiz', o)}`, `${famChips(o)}<div class="field">Für welche Einsätze?<div class="chips"><button class="chip ${o.arten.length ? '' : 'on'}" data-act="editMulti" data-f="arten" data-v="">Alle Einsätze</button>${Object.entries(ARTEN).filter(([k]) => artWaehlbar(k)).map(([k, a]) => `<button class="chip ${o.arten.includes(k) ? 'on' : ''}" data-act="editMulti" data-f="arten" data-v="${k}">${a.name}</button>`).join('')}</div></div>
     ${eInp('bis', 'Kalibriert bis (nur Prüfmittel)', o, 'type="date"')}`],
+  ersatz: o => [`<div class="grid2 kf">${eInp('name', 'Name (Pflicht)', o)}${eInp('nr', 'Artikelnummer', o)}</div>${eText('notiz', 'Notiz', o)}`, famChips(o)],
   faelle: o => [`<div class="grid2">${eInp('typ', 'Gerätetyp (Pflicht)', o, `${GROSS} list="typen-l"`)}${eInp('sn', 'Seriennummer', o, `${GROSS} inputmode="numeric"`)}</div><datalist id="typen-l">${typListe().map(t => `<option value="${esc(t)}">`).join('')}</datalist>${eInp('tag', 'Datum', o, 'type="date"')}${eInp('problem', 'Problem (Pflicht)', o)}${eInp('ursache', 'Ursache', o)}`,
     `${eText('massT', 'Maßnahmen, eine pro Zeile', o)}${eText('teileT', 'Ersatzteile, eins pro Zeile', o)}<div class="field">Ergebnis<div class="erg">${['ok', 'note', 'fail'].map(x => `<button class="gr ${o.erg === x ? PILLE[x][0] : ''}" data-act="editWert" data-f="erg" data-v="${x}">${ICON[PILLE[x][1]]}${REP_STATUS[x]}</button>`).join('')}</div></div>`]
 };
@@ -240,9 +279,9 @@ const editFehlt = () => { const { k, o } = ui.edit; return !(o[WIS_NAME[k][1]] |
 const editBarHtml = () => { const f = editFehlt(); return `<span class="hint ${f ? 'bad' : ''}">${f ? ICON.warn + ' ' + f : ''}</span>${ui.edit.alt ? '<button class="btn sec bad-l" data-act="editWeg">Löschen</button>' : ''}<button class="btn pri" data-act="editOk" ${f ? 'disabled' : ''}>Speichern</button>`; };
 const editBar = () => { const b = document.querySelector('.bar'); if (b) b.innerHTML = editBarHtml(); };
 V.editor = () => {
-  const { k, o, alt } = ui.edit, [a, b] = EF[k](o), n = WIS_NAME[k][0];
+  const { k, o, alt } = ui.edit, [a, b] = EF[k](o), n = WIS_NAME[k][0], links = k === 'werkzeug' || k === 'ersatz', foto = `<div class="field">Fotos (optional)${photoGrid(o.photos, 0, 'edit', false)}</div>`;
   return `<header class="top"><div class="left"><button class="back" data-act="editZu" aria-label="Zurück">‹<span> Zurück</span></button><div class="title">${alt ? n : `${k === 'tipps' ? 'Neuer' : k === 'faelle' ? 'Frühere' : 'Neues'} ${n}`}</div></div><div class="brand">${logo()}</div>${netz()}</header>
-    <main class="wrap"><div class="two"><div class="card stack">${a}</div><div class="card stack">${b}<div class="field">Fotos (optional)${photoGrid(o.photos, 0, 'edit', false)}</div></div></div></main><div class="bar">${editBarHtml()}</div>`;
+    <main class="wrap"><div class="two"><div class="card stack">${a}${links ? foto : ''}</div><div class="card stack">${b}${links ? '' : foto}</div></div></main><div class="bar">${editBarHtml()}</div>`;
 };
 function editStart(k, o, alt) { o = clone(o); if (k === 'faelle') { o.massT = (o.mass || []).join('\n'); o.teileT = (o.teile || []).map(p => `${p.qty > 1 ? p.qty + ' x ' : ''}${p.name}`).join('\n'); } ui.edit = { k, o, alt, neu: [], dirty: false, back: { view: ui.view, tab: ui.tab } }; go('editor'); }
 const editEnde = () => { const b = ui.edit.back; ui.edit = null; go(b.view); };
@@ -255,7 +294,7 @@ async function editVerlassen() {
 Object.assign(ACT, {
   neuEdit(ds) {
     const c = ui.view === 'pack' && cur(), fams = c ? packFams(c) : ds.fam ? [ds.fam] : [], basis = { id: uid(), photos: [] };
-    editStart(ds.k, ds.k === 'tipps' ? { ...basis, titel: '', text: '', fams, problem: ds.p || '' } : ds.k === 'werkzeug' ? { ...basis, name: '', groesse: '', notiz: '', fams, arten: [], bis: '' } : { ...basis, tag: today(), typ: '', sn: '', problem: '', ursache: '', mass: [], teile: [], erg: 'ok' }, null);
+    editStart(ds.k, ds.k === 'tipps' ? { ...basis, titel: '', text: '', fams, problem: ds.p || '' } : ds.k === 'werkzeug' ? { ...basis, name: '', groesse: '', notiz: '', fams, arten: [], bis: '' } : ds.k === 'ersatz' ? { ...basis, name: '', nr: '', notiz: '', fams } : { ...basis, tag: today(), typ: '', sn: '', problem: '', ursache: '', mass: [], teile: [], erg: 'ok' }, null);
   },
   edit(ds) { const x = wissen[ds.k].find(x => x.id === ds.id); if (x) editStart(ds.k, x, x); },
   editWert(ds) { const o = ui.edit.o; o[ds.f] = o[ds.f] === ds.v && ds.f !== 'erg' ? '' : ds.v; ui.edit.dirty = true; render(); },
@@ -289,14 +328,57 @@ function pruefBanner() {
   const l = wissen.werkzeug.filter(w => w.bis && kalStand(w)[0] !== 'b-ok'); if (!l.length) return '';
   return `<div class="card row warnbox">${ICON.warn}<div class="grow"><b>Prüfmittel kalibrieren</b><div class="small">${l.slice(0, 3).map(w => `${esc(w.name)}: ${kalStand(w)[1].replace('Bis', 'bis').replace('Abgelaufen', 'abgelaufen')}`).join(' · ')}${l.length > 3 ? ` · und ${l.length - 3} weitere` : ''}</div></div><button class="btn warn" data-act="go" data-view="werkzeug">Ansehen</button></div>`;
 }
-const bildKlein = w => w.photos[0] && photoURL.get(w.photos[0]) ? `<img class="klein" src="${photoURL.get(w.photos[0])}" alt="">` : `<span class="klein leer2">${ICON.tool}</span>`;
+const bildKlein = (w, icon = 'tool') => w.photos[0] && photoURL.get(w.photos[0]) ? `<img class="klein" src="${photoURL.get(w.photos[0])}" alt="">` : `<span class="klein leer2">${ICON[icon]}</span>`;
 const werkSort = l => [...l].sort((a, b) => a.name.localeCompare(b.name, 'de', { numeric: true }) || a.groesse.localeCompare(b.groesse, 'de', { numeric: true }));
 V.werkzeug = () => {
   const alle = wissen.werkzeug, l = werkSort(alle.filter(w => (!ui.wfam || !w.fams.length || w.fams.includes(ui.wfam)) && hit(w.name, w.groesse, w.notiz)));
-  return shell(`<div class="row"><h1 class="grow">Werkzeug</h1><button class="btn pri" data-act="neuEdit" data-k="werkzeug" data-fam="${ui.wfam || ''}">+ Werkzeug</button></div>
+  return shell(`<div class="row"><h1 class="grow">Werkzeug</h1><button class="btn sec" data-act="kat">Katalog</button><button class="btn pri" data-act="neuEdit" data-k="werkzeug" data-fam="${ui.wfam || ''}">+ Werkzeug</button></div>
     ${alle.length ? `<div class="row suchzeile"><div class="grow">${searchBox('Werkzeug suchen')}</div><div class="fsel">${famSelect('wfam', ui.wfam, 'Alle Geräte')}</div></div>
     ${pg('werk', l.map(w => { const s = kalStand(w); return `<button class="card case" data-act="edit" data-k="werkzeug" data-id="${w.id}">${bildKlein(w)}<div class="main"><b>${esc(w.name)}</b>${w.groesse ? `<div class="small">${esc(w.groesse)}</div>` : ''}<div class="small muted">${esc(w.fams.length ? w.fams.map(famName).join(', ') : 'Alle Geräte')}</div></div>${s ? `<span class="badge ${s[0]}">${s[1]}</span>` : ''}</button>`; }).join('') || '<div class="card muted">Keine Treffer.</div>', 'cols')}` : leer('tool', 'Noch kein Werkzeug')}`);
 };
+// Ersatzteile: eigene Liste, beim Eintragen am Gerät nur noch antippen
+V.ersatz = () => {
+  const alle = wissen.ersatz, z = teilZahl(), l = [...alle].sort((a, b) => a.name.localeCompare(b.name, 'de', { numeric: true })).filter(e => (!ui.efam || !e.fams.length || e.fams.includes(ui.efam)) && hit(e.name, e.nr, e.notiz));
+  return shell(`<div class="row"><h1 class="grow">Ersatzteile</h1><button class="btn pri" data-act="neuEdit" data-k="ersatz" data-fam="${ui.efam || ''}">+ Ersatzteil</button></div>
+    ${alle.length ? `<div class="row suchzeile"><div class="grow">${searchBox('Name oder Nummer')}</div><div class="fsel">${famSelect('efam', ui.efam, 'Alle Geräte')}</div></div>
+    ${pg('ersatz', l.map(e => { const n = z.get(teilKey(e)); return `<button class="card case" data-act="edit" data-k="ersatz" data-id="${e.id}">${bildKlein(e, 'teil')}<div class="main"><b>${esc(e.name)}</b>${e.nr ? `<div class="small">${esc(e.nr)}</div>` : ''}<div class="small muted">${esc(e.fams.length ? e.fams.map(famName).join(', ') : 'Alle Geräte')}</div></div>${n ? `<span class="badge b-open">${mal(n)} verbaut</span>` : ''}</button>`; }).join('') || '<div class="card muted">Keine Treffer.</div>', 'cols')}` : leer('teil', 'Noch keine Ersatzteile')}`);
+};
+/* Katalog KNIPEX/Wera (katalog.js): nur zum Aussuchen, ins eigene Werkzeug kommt erst, was gespeichert wird.
+   Keine Herstellerfotos (Urheberrecht), dafür der Link zur Produktseite. KATALOG = { knipex | wera: [[Name, Adresse, [[Nummer, Größe]]]] } */
+const KAT_MARKE = { knipex: 'KNIPEX', wera: 'Wera' }, KAT_URL = { knipex: 'https://www.knipex.de/produkte/', wera: 'https://www.wera.de/de/werkzeuge/' }, KAT_MAX = 60;
+const katText = s => norm(s).normalize('NFD').replace(/[\u0300-\u036f®]/g, '').replace(/ß/g, 'ss').replace(/([aou])e/g, '$1');
+const katGroesse = ([nr, g]) => [g, nr].filter(Boolean).join(' · ');
+const katName = (m, p) => p[0].toLowerCase().startsWith(m) ? p[0] : `${KAT_MARKE[m]} ${p[0]}`;
+const katDrin = (m, p, v) => wissen.werkzeug.some(w => w.name === katName(m, p) && w.groesse === katGroesse(v));
+// Alle Wörter müssen passen, im Namen, in einer Größe oder in der Nummer (mit und ohne Leerzeichen)
+function katSuche(q, marke) {
+  const ws = katText(q).split(' ').filter(Boolean), eng = ws.join(''), nr = /^\d{4,}$/.test(eng), l = [];
+  Object.keys(KAT_MARKE).filter(m => !marke || m === marke).forEach(m => KATALOG[m].forEach((p, i) => {
+    const n = p.s ||= katText(katName(m, p)); let vs = p[2];
+    if (nr) { if (!n.replace(/ /g, '').includes(eng)) vs = vs.filter(v => v[0].replace(/ /g, '').includes(eng)); }
+    else { const rest = ws.filter(w => !n.includes(w)); if (rest.length) vs = vs.filter(v => { const t = katText(v.join(' ')); return rest.every(w => t.includes(w)); }); }
+    if (vs.length) l.push({ m, i, p, vs, r: ws.length && n.replace(/^(knipex|wera) /, '').startsWith(ws[0]) ? 0 : 1 });
+  }));
+  return l.sort((a, b) => a.r - b.r);
+}
+V.katalog = () => {
+  const k = ui.kat, p = k.p && KATALOG[k.p.m][k.p.i], kopf = (t, act) => `<header class="top"><div class="left"><button class="back" data-act="${act}" aria-label="Zurück">‹<span> Zurück</span></button><div class="title">${t}</div></div><div class="brand">${logo()}</div>${netz()}</header>`;
+  if (p) {
+    const m = k.p.m;
+    return kopf('Katalog', 'katZu') + `<main class="wrap"><div class="row wrap-r"><h2 class="grow">${esc(katName(m, p))}</h2><a class="btn sec" href="${esc(encodeURI(KAT_URL[m] + p[1]))}" target="_blank" rel="noopener">Fotos bei ${KAT_MARKE[m]}</a></div>
+      ${pg('kat-v', p[2].map((v, j) => `<button class="card case" data-act="katWahl" data-m="${m}" data-i="${k.p.i}" data-j="${j}"><div class="main"><b>${esc(v[1] || v[0])}</b>${v[1] ? `<div class="small muted">${esc(v[0])}</div>` : ''}</div>${katDrin(m, p, v) ? '<span class="badge b-ok">Schon dabei</span>' : ''}</button>`).join(''), 'cols')}</main>`;
+  }
+  const l = katSuche(ui.search, k.marke);
+  return kopf('Katalog', 'katZu') + `<main class="wrap">${tabs('katMarke', [['', 'Alle'], ...Object.entries(KAT_MARKE)], k.marke)}${searchBox('Name, Größe oder Nummer')}
+    ${l.length ? pg('kat', l.slice(0, KAT_MAX).map(({ m, i, p, vs }) => `<button class="card case" data-act="${vs.length === 1 ? 'katWahl' : 'katAuf'}" data-m="${m}" data-i="${i}" data-j="${p[2].indexOf(vs[0])}"><div class="main"><b>${esc(katName(m, p))}</b><div class="small muted">${vs.length === 1 ? esc(katGroesse(vs[0])) : `${vs.length} Ausführungen`}</div></div>${vs.length === 1 && katDrin(m, p, vs[0]) ? '<span class="badge b-ok">Schon dabei</span>' : ''}</button>`).join('') + (l.length > KAT_MAX ? `<div class="small muted">${l.length - KAT_MAX} weitere, such genauer.</div>` : ''), 'cols') : leer('tool', 'Keine Treffer')}</main>`;
+};
+Object.assign(ACT, {
+  kat() { ui.kat = { marke: '', p: null, fam: ui.wfam || '' }; ui.search = ''; go('katalog'); },
+  katMarke(ds) { ui.kat.marke = ds.k; letzterOrt = ''; render(); },
+  katAuf(ds) { ui.kat.p = { m: ds.m, i: +ds.i }; go('katalog'); },
+  katZu() { if (ui.kat.p) { ui.kat.p = null; go('katalog'); } else { ui.search = ''; go('werkzeug'); } },
+  katWahl(ds) { const p = KATALOG[ds.m][+ds.i], v = p[2][+ds.j]; editStart('werkzeug', { id: uid(), photos: [], name: katName(ds.m, p), groesse: katGroesse(v), notiz: '', fams: ui.kat.fam ? [ui.kat.fam] : [], arten: [], bis: '' }, null); }
+});
 // Packliste: Werkzeug, das zu Gerätetypen und Einsatzart passt, plus von Hand Dazugenommenes. c.pack = { ab: gepackt, dazu, ohne }
 const packOf = c => { const p = c.pack ||= {}; p.ab ||= []; p.dazu ||= []; p.ohne ||= []; return p; };
 const packFams = c => [...new Set(c.devices.map(d => famJetzt(d.typ)))];

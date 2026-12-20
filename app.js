@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.16.0';
+const APP_VERSION = '0.17.0';
 
 /* ------------------------------------------------------------ Helfer */
 const $ = s => document.querySelector(s);
@@ -54,6 +54,7 @@ const ICON = {
   stift: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l1-4L16 5l3 3L8 19z"/></svg>',
   mehr: '<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
   book: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6c-2-1.500-5-2-8-2v14c3 0 6 .5 8 2 2-1.500 5-2 8-2V4c-3 0-6 .5-8 2zM12 6v14"/></svg>',
+  teil: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.500l8.200 4.750v9.500L12 21.500l-8.200-4.750v-9.500z"/><circle cx="12" cy="12" r="3.500"/></svg>',
   tool: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.500 6.500a4 4 0 0 1 5-3l-2.500 2.500 1 2 2 1 2.500-2.500a4 4 0 0 1-5.500 4.500L8 20a2.100 2.100 0 0 1-3-3l9-9z" transform="translate(-1.500 0)"/></svg>',
   copy: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>'
 };
@@ -629,9 +630,11 @@ function ctxObj(ctx) {
 
 /* ------------------------------------------------------------ Views */
 // Hauptseiten haben links das Menü, Einsatz-Seiten einen Zurück-Knopf (zurück zur zuletzt benutzten Hauptseite)
-const TABS = { home: ['Übersicht', 'plan'], erledigt: ['Erledigt', 'done'], archiv: ['Archiv', 'box'], zeiten: ['Zeiten', 'clock'], kunden: ['Kunden', 'people'], wissen: ['Wissen', 'book'], werkzeug: ['Werkzeug', 'tool'], settings: ['Einstellungen', 'gear'] };
+// Menü nach Wichtigkeit: was im Einsatz gebraucht wird, dann Nachschlagen, dann Ablage. TRENN = hier beginnt eine neue Gruppe
+const TABS = { home: ['Übersicht', 'plan'], zeiten: ['Zeiten', 'clock'], wissen: ['Wissen', 'book'], ersatz: ['Ersatzteile', 'teil'], werkzeug: ['Werkzeug', 'tool'], kunden: ['Kunden', 'people'], erledigt: ['Erledigt', 'done'], archiv: ['Archiv', 'box'], settings: ['Einstellungen', 'gear'] };
+const TRENN = ['wissen', 'kunden'];
 // Auf dem iPhone passen nicht alle Menüpunkte hin: diese stehen dort unter „Mehr“
-const MEHR = ['archiv', 'kunden', 'werkzeug', 'settings'];
+const MEHR = ['werkzeug', 'kunden', 'erledigt', 'archiv', 'settings'];
 const topbar = (title, back) => `<header class="top"><div class="left">${back ? `<button class="back" data-act="go" data-view="${back === 'home' ? ui.tab : back}" aria-label="Zurück">‹<span> Zurück</span></button>` : ''}<div class="title">${esc(title)}</div></div><div class="brand">${logo()}</div>${netz()}</header>`;
 // Reiter innerhalb einer Seite. list = [[Schlüssel, Name]], act bekommt data-k
 const tabs = (act, list, on) => `<nav class="tabs">${list.map(([k, n]) => `<button class="${k === on ? 'on' : ''}" data-act="${act}" data-k="${k}">${n}</button>`).join('')}</nav>`;
@@ -640,7 +643,7 @@ const pg = (key, items, cls = '', show = '') => `<div class="pg ${cls}" data-pg=
 // Firmenlogo (optional) steckt in der privaten Checklisten-Datei, nie im öffentlichen Code. Nur Anzeige in der App, nicht im Bericht.
 const logo = () => /^data:image\/(png|jpeg);base64,[\w+/=]+$/.test(CHECKLIST.logo || '') ? `<img src="${CHECKLIST.logo}" alt="${esc(CHECKLIST.name)}">` : '';
 const netz = () => `<div class="net ${navigator.onLine ? 'on' : ''}"><i></i><span>${navigator.onLine ? 'Online' : 'Offline'}</span></div>`;
-const shell = html => topbar('ServiceNotes') + `<div class="shell"><nav class="side">${Object.entries(TABS).map(([k, [n, i]]) => `<button class="${ui.tab === k ? 'on' : ''}" data-act="go" data-view="${k}">${ICON[i]}<span>${n}</span></button>`).join('')}<button class="mehr ${MEHR.includes(ui.tab) ? 'on' : ''}" data-act="mehr">${ICON.mehr}<span>Mehr</span></button><div class="ver">v${APP_VERSION}</div></nav><main class="wrap">${html}</main></div>`;
+const shell = html => topbar('ServiceNotes') + `<div class="shell"><nav class="side">${Object.entries(TABS).map(([k, [n, i]]) => `<button class="${ui.tab === k ? 'on' : ''}${MEHR.includes(k) ? ' neb' : ''}${TRENN.includes(k) ? ' trenn' : ''}" data-act="go" data-view="${k}">${ICON[i]}<span>${n}</span></button>`).join('')}<button class="mehr ${MEHR.includes(ui.tab) ? 'on' : ''}" data-act="mehr">${ICON.mehr}<span>Mehr</span></button><div class="ver">v${APP_VERSION}</div></nav><main class="wrap">${html}</main></div>`;
 const V = {};
 
 function caseCard(c) {
@@ -958,11 +961,10 @@ function chipsField(label, list, field, val, ctxAct) {
 }
 function partsBody(step, a) {
   const list = a.parts || [];
-  return `<div class="field">Schnellauswahl (tippen = +1)<div class="chips">${(step.presets || []).map(p => `<button class="chip" data-act="partAdd" data-v="${esc(p)}">+ ${esc(p)}</button>`).join('')}</div></div>
-    <div class="row"><input class="inp grow" id="part-free" placeholder="Anderes Teil (z. B. mit Artikelnummer)"><button class="btn sec" data-act="partFree">Hinzufügen</button></div>
-    ${list.length ? `<div class="stack">${list.map((p, i) => `<div class="row part"><b class="grow">${esc(p.name)}</b>
-      <button class="btn sec eck" data-act="partQty" data-i="${i}" data-d="-1">−</button><b style="min-width:28px;text-align:center">${p.qty}</b><button class="btn sec eck" data-act="partQty" data-i="${i}" data-d="1">+</button>
-      <button class="btn sec eck" data-act="partDel" data-i="${i}">✕</button></div>`).join('')}</div>` : ''}
+  return `${lernListe('part', 'Welche Teile?', curDev(), false)}
+    ${list.length ? `<div class="stack eng">${list.map((p, i) => `<div class="row part">${teilName(p)}
+      <button class="btn sec eck" data-act="partQty" data-i="${i}" data-d="-1" aria-label="Weniger">−</button><b class="anz">${p.qty}</b><button class="btn sec eck" data-act="partQty" data-i="${i}" data-d="1" aria-label="Mehr">+</button>
+      <button class="btn sec eck" data-act="partDel" data-i="${i}" aria-label="Entfernen">✕</button></div>`).join('')}</div>` : ''}
     <div class="yn"><button class="btn ${a.st === 'ok' ? 'ok' : 'sec'}" data-act="ans" data-f="st" data-v="ok">Teile verbaut</button><button class="btn ${a.st === 'none' ? 'ok' : 'sec'}" data-act="ans" data-f="st" data-v="none">Keine Teile</button></div>`;
 }
 function stepBody(c, d, step, idx, a) {
@@ -1137,7 +1139,8 @@ V.done = () => {
 
 /* ------------------------------------------------------------ Render */
 function render() {
-  if (ui.view === 'kunde' ? !curKunde() : !TABS[ui.view] && !['newcase', 'editor', 'fall'].includes(ui.view) && (!cur() || cur().v !== 2)) ui.view = ui.view === 'kunde' ? 'kunden' : 'home';
+  if (ui.view === 'kunde' ? !curKunde() : !TABS[ui.view] && !['newcase', 'editor', 'fall', 'katalog'].includes(ui.view) && (!cur() || cur().v !== 2)) ui.view = ui.view === 'kunde' ? 'kunden' : 'home';
+  if (ui.view === 'katalog' && !ui.kat) ui.view = 'werkzeug';
   if (ui.view === 'editor' && !ui.edit || ui.view === 'fall' && !ui.fall) ui.view = 'wissen';
   if (ui.view === 'edit' && cur().closed?.at) ui.view = 'case';
   if (TABS[ui.view]) ui.tab = ui.view;
@@ -1150,7 +1153,14 @@ function render() {
     const k = el.dataset.pg || 'seite', ziel = el.children[+el.dataset.show];
     el.scrollTop = alt[k] ?? (el.dataset.show && ziel ? ziel.offsetTop - el.offsetTop - ziel.offsetHeight : 0);   // Schrittliste: aktueller Schritt sichtbar
   });
-  zeilen();
+  zeilen(); passend();
+}
+// Passt eine Seite auf dem iPad nur knapp nicht, rückt sie etwas zusammen (.knapp). Reicht auch das nicht, bleibt sie normal groß und scrollt
+function passend() {
+  const w = $('.wrap'); if (!w) return;
+  const zuHoch = () => w.scrollHeight - w.clientHeight > 1, an = x => { if (w.classList.toggle('knapp', x) === x) zeilen(); };
+  if (w.classList.contains('knapp')) an(false);
+  if (innerWidth > 600 && innerHeight > 500 && zuHoch()) { an(true); if (zuHoch()) an(false); }
 }
 // Auswahlfelder füllen jede Zeile ganz aus
 function zeilen() {
@@ -1170,7 +1180,7 @@ function zeilen() {
     for (let a = best[0].e; a < n; a = best[a].e) { const um = document.createElement('i'); um.className = 'um'; box.insertBefore(um, ch[a]); }
   });
 }
-window.addEventListener('resize', zeilen);
+window.addEventListener('resize', () => { zeilen(); passend(); });
 // Kleiner Balken rechts an allem, was sich scrollen lässt (iPadOS zeigt den eigenen nur während des Scrollens)
 const SCROLL = '.wrap,.pg,.zseite,.zseite>.card,.sheet,.kliste,.side';
 function scrollBalken() {
@@ -1531,8 +1541,7 @@ const ACT = {
     }
     save(); render(); if (n) toast(`${n} Punkt(e) als OK abgeschlossen`);
   },
-  partAdd(ds) { const a = stepAns(); a.parts = a.parts || []; const p = a.parts.find(x => x.name === ds.v); if (p) p.qty++; else a.parts.push({ name: ds.v, qty: 1 }); a.st = 'ok'; save(); render(); },
-  partFree() { const v = ($('#part-free')?.value || '').trim(); if (!v) return; ACT.partAdd({ v }); },
+  partAdd(ds) { const a = stepAns(); a.parts = a.parts || []; teilDazu(a.parts, ds.v, ds.nr, ds.neu); a.st = 'ok'; save(); render(); },
   partQty(ds) { const a = stepAns(); const p = a.parts[+ds.i]; p.qty = Math.max(1, p.qty + +ds.d); save(); render(); },
   partDel(ds) { const a = stepAns(); a.parts.splice(+ds.i, 1); save(); render(); },
   undoStep(ds) { const d = curDev(), a = d.ans[ds.id]; a.war = a.doneAt; delete a.doneAt; delete d.pass; save(); render(); },
@@ -1783,7 +1792,7 @@ async function shareFile(blob, name, type) {
 const pdfName = c => `ServiceNotes_${(c.parent || c.kunde || 'Einsatz').replace(/[^\wäöüÄÖÜß-]/g, '_')}_${fmtD(startOf(c) || c.createdAt).split('.').reverse().join('-')}.pdf`;
 function buildCsv(c) {
   const rows = [['Case', 'Seriennummer', 'Typ', 'Ergebnis', 'Flow', 'Description of Problem', 'Cause of Problem', 'Solution of Problem', 'Ersatz-/Wartungsteile']];
-  c.devices.forEach(d => rows.push([d.child, d.sn, d.typ, STATUS[devStatus(c, d)][0], flowOf(c, d), d.ce?.desc || '', d.ce?.cause || '', d.ce?.sol || '', partsTxt(partsOf(c, d))]));
+  c.devices.forEach(d => rows.push([d.child, d.sn, d.typ, STATUS[devStatus(c, d)][0], flowOf(c, d), d.ce?.desc || '', d.ce?.cause || '', d.ce?.sol || '', partsTxt(partsOf(c, d).map(p => p.nr ? { ...p, name: `${p.name} (${p.nr})` } : p))]));
   return '\uFEFF' + rows.map(r => r.map(x => `"${String(x ?? '').replace(/"/g, '""')}"`).join(';')).join('\r\n');
 }
 
