@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.19.1';
+const APP_VERSION = '0.19.2';
 const CSV_AN = false;   // Geräteliste als CSV teilen: abgeschaltet, bis geklärt ist, ob das erlaubt ist
 
 /* ------------------------------------------------------------ Helfer */
@@ -1765,15 +1765,22 @@ async function readTable(file) {
     const txt = await file.text(); const first = txt.split('\n')[0]; const sep = (first.match(/;/g) || []).length >= (first.match(/,/g) || []).length ? ';' : ',';
     return txt.split(/\r?\n/).filter(l => l.trim()).map(l => l.split(sep).map(x => x.replace(/^"|"$/g, '').trim()));
   }
-  const zip = await JSZip.loadAsync(file); const P = s => new DOMParser().parseFromString(s, 'application/xml');
-  const ss = zip.file('xl/sharedStrings.xml') ? [...P(await zip.file('xl/sharedStrings.xml').async('string')).getElementsByTagName('si')].map(si => [...si.getElementsByTagName('t')].map(t => t.textContent).join('')) : [];
-  const sheet = Object.keys(zip.files).filter(n => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).sort()[0];
-  const doc = P(await zip.file(sheet).async('string'));
-  return [...doc.getElementsByTagName('row')].map(row => {
+  const zip = await JSZip.loadAsync(file);
+  // Direkt aus CE heißen die Elemente „x:row“ statt „row“, und das erste Blatt in der Datei ist ein verstecktes: Namen ohne Vorsilbe suchen, Blatt über die Arbeitsmappe bestimmen
+  const X = async n => zip.file(n) ? new DOMParser().parseFromString((await zip.file(n).async('string')).replace(/^\uFEFF/, ''), 'application/xml') : null;
+  const T = (el, n) => el ? [...el.getElementsByTagNameNS('*', n)] : [];
+  const ss = T(await X('xl/sharedStrings.xml'), 'si').map(si => T(si, 't').map(t => t.textContent).join(''));
+  const blatt = T(await X('xl/workbook.xml'), 'sheet').find(b => !/hidden/i.test(b.getAttribute('state') || ''));
+  const id = blatt && [...blatt.attributes].find(a => a.localName === 'id')?.value;
+  const ziel = id && T(await X('xl/_rels/workbook.xml.rels'), 'Relationship').find(x => x.getAttribute('Id') === id)?.getAttribute('Target');
+  const pfad = ziel && (ziel[0] === '/' ? ziel.slice(1) : 'xl/' + ziel);
+  const sheet = pfad && zip.file(pfad) ? pfad : Object.keys(zip.files).filter(n => /^xl\/worksheets\/sheet\d*\.xml$/.test(n)).sort()[0];
+  const doc = await X(sheet);
+  return T(doc, 'row').map(row => {
     const out = [];
-    [...row.getElementsByTagName('c')].forEach(cell => {
+    T(row, 'c').forEach(cell => {
       const ref = cell.getAttribute('r') || ''; const col = ref.replace(/\d/g, '').split('').reduce((s, ch) => s * 26 + ch.charCodeAt(0) - 64, 0) - 1;
-      const v = cell.getElementsByTagName('v')[0]?.textContent ?? [...cell.getElementsByTagName('t')].map(t => t.textContent).join('');
+      const v = T(cell, 'v')[0]?.textContent ?? T(cell, 't').map(t => t.textContent).join('');
       out[col] = cell.getAttribute('t') === 's' ? ss[+v] : v;
     });
     return Array.from(out, x => (x ?? '').toString().trim());
