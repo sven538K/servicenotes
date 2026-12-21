@@ -670,7 +670,7 @@ V.home = () => {
     ${CHECKLIST.demo ? L`<div class="lockinfo warnbox">${ICON.warn}<span>Es ist nur die <b>Demo-Checkliste</b> aktiv. Importiere deine Checklisten-Datei in den Einstellungen.</span></div>` : ''}
     ${bkBanner()}${pruefBanner()}
     ${run.length || plan.length || old.length ? pg('home', (run.length ? secHead('In Bearbeitung') + run.map(caseCard).join('') : '')
-      + [...groups].map(([k, l]) => secHead(esc(k), k.startsWith('Termin') ? 'late' : '') + l.map(caseCard).join('')).join('') + old.map(caseCard).join('') + (run.length || plan.length ? L`<div class="small muted tipp">Zum Löschen lange auf einen Einsatz drücken.</div>` : ''), 'cols')
+      + [...groups].map(([k, l]) => secHead(esc(k), k.startsWith('Termin') ? 'late' : '') + l.map(caseCard).join('')).join('') + old.map(caseCard).join('') + (run.length || plan.length ? L`<div class="small muted tipp">Zum Löschen oder Zurücksetzen lange auf einen Einsatz drücken.</div>` : ''), 'cols')
     : leer('plan', 'Nichts geplant')}`);
 };
 
@@ -1621,13 +1621,33 @@ const ACT = {
   async caseMenu(ds) {
     const c = cases.find(x => x.id === ds.id); if (!c) return; const fertig = !!c.closed?.at;
     const kopf = L`<b>${esc(c.kunde || c.parent || 'Kunde noch offen')}</b> · ${[ARTEN[c.art].name, fertig ? fmtD(c.closed.at) : c.von && terminTxt(c), c.parent].filter(Boolean).map(esc).join(' · ')}`;
-    if (!fertig) return ACT.delCase(ds);
+    if (!fertig) {
+      if (phase(c) !== 'run' || c.wieder) return ACT.delCase(ds);
+      const r = await modal(L`<h2>Einsatz</h2><div>${kopf}</div>
+        <div class="stack"><button class="btn pri" data-m="plan">Zurück auf Geplant</button><button class="btn sec bad-l" data-m="del">Löschen</button></div>
+        <button class="btn sec" data-m="cancel">Abbrechen</button>`);
+      return r && (r.action === 'plan' ? ACT.aufPlan(ds) : ACT.delCase(ds));
+    }
     const r = await modal(L`<h2>Einsatz</h2><div>${kopf}</div>
       <div class="stack"><button class="btn pri" data-m="arch">${c.archiv ? 'Zurück zu Erledigt' : 'Archivieren'}</button><button class="btn sec bad-l" data-m="del">Löschen</button></div>
       <button class="btn sec" data-m="cancel">Abbrechen</button>`);
     if (!r) return;
     if (r.action === 'arch') { if (c.archiv) delete c.archiv; else c.archiv = { at: Date.now() }; await save(c, true); render(); toast(c.archiv ? 'Ins Archiv verschoben' : 'Zurück unter Erledigt'); return; }
     ACT.delCase(ds);
+  },
+  // Von „In Bearbeitung“ zurück auf geplant: Geräte, Linien und Kundendaten bleiben, alles Eingetragene geht nach Rückfrage weg
+  async aufPlan(ds) {
+    const c = cases.find(x => x.id === ds.id); if (!c || c.closed?.at) return;
+    const n = c.devices.filter(d => devStarted(c, d) || d.photos?.length).length, zeiten = hasReise(c), fotos = photoRefs({ d: c.devices, z: c.zustand, u: c.ue }), ueb = Object.keys(c.ue || {}).length > 0;
+    const weg = [n && L`Eintragungen bei ${nOf(n, 'Gerät', 'Geräten')}`, fotos.size && nOf(fotos.size, 'Foto', 'Fotos'), zeiten && tr('Gebuchte Zeiten'), ueb && tr('Übergabe')].filter(Boolean);
+    if (weg.length && !await modal(L`<h2>Zurück auf Geplant?</h2><div>Hier ist noch etwas eingetragen. Das wird gelöscht:</div><ul class="weg">${weg.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+      <div class="small muted">Geräteliste, Kunde und Termin bleiben.</div>
+      <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn bad" data-m="ok">Zurücksetzen</button></div>`)) return;
+    if (!CHECKLIST.demo) c.checklist = clone({ ...CHECKLIST, logo: undefined, en: undefined });   // fängt neu an, also mit den aktuellen Checklisten
+    c.devices = c.devices.map(d => ({ ...newDevice(c, d.sn, d.typ, d.child), id: d.id, ...('linie' in d ? { linie: d.linie } : {}) }));
+    c.zustand = { vorher: {}, nachher: {} }; c.ue = {}; c.times = {}; delete c.ueAn; delete c.startedAt; delete c.reise;
+    await save(c, true); for (const id of fotos) await DB.del('photos', id);
+    render(); toast('Steht wieder unter Geplant');
   },
   async delCase(ds) {
     const c = cases.find(x => x.id === ds.id); if (!c) return; const fertig = !!c.closed?.at;

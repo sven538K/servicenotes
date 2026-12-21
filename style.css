@@ -469,3 +469,5 @@ h1,h2{overflow-wrap:anywhere} .wrap-r>h2.grow{flex:1 1 220px}
 /* Schmale Handys: in den Zeiten steht die Zeitart unter dem Namen, damit nichts seitlich rausragt */
 .zt{container-type:inline-size}
 @container (max-width:400px){ .zt-e{display:grid;grid-template-columns:52px minmax(0,1fr) auto;gap:4px 12px;padding-block:8px} .zt-e>b{grid-row:1/span 2} .zt-e>.zt-s{grid-column:2;grid-row:2;justify-self:start;white-space:normal} .zt-e>.pfeil,.zt-e>.btn{grid-column:3;grid-row:1/span 2} }
+
+.weg{margin:0;padding-left:22px}
