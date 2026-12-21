@@ -24,8 +24,8 @@ const WIS_FORM = {
 };
 const wisForm = (k, x) => ({ id: x.id, at: +x.at || 1, ...WIS_FORM[k](x), photos: liste_(x.photos) });
 const aliasForm = a => Object.fromEntries(Object.entries(a && typeof a === 'object' ? a : {}).filter(([k, v]) => k.includes('|') && typeof v === 'string'));
-let wissen = (() => { let j = {}; try { j = JSON.parse(localStorage.getItem('sn-wissen') || '{}') || {}; } catch { } return { ...Object.fromEntries(WIS_LISTEN.map(k => [k, (Array.isArray(j[k]) ? j[k] : []).filter(x => x?.id).map(x => wisForm(k, x))])), alias: aliasForm(j.alias) }; })();
-const saveWissen = () => { localStorage.setItem('sn-wissen', JSON.stringify(wissen)); markDirty(); };
+let wissen = (() => { let j = {}; try { j = JSON.parse(SP.getItem('sn-wissen') || '{}') || {}; } catch { } return { ...Object.fromEntries(WIS_LISTEN.map(k => [k, (Array.isArray(j[k]) ? j[k] : []).filter(x => x?.id).map(x => wisForm(k, x))])), alias: aliasForm(j.alias) }; })();
+const saveWissen = () => { SP.setItem('sn-wissen', JSON.stringify(wissen)); markDirty(); };
 const wissenDa = () => WIS_LISTEN.some(k => wissen[k].length) || Object.keys(wissen.alias).length > 0;
 // Einspielen: wie bei den Einsätzen gewinnt der neuere Stand, gelöscht wird nie etwas
 function wissenPlan(w) {
@@ -35,7 +35,7 @@ function wissenPlan(w) {
 function wissenEinspielen(p, w) {
   const alias = { ...aliasForm(w?.alias), ...wissen.alias }; if (!p.n && Object.keys(alias).length === Object.keys(wissen.alias).length) return;
   WIS_LISTEN.forEach(k => { wissen[k] = [...wissen[k].filter(x => !p[k].some(y => y.id === x.id)), ...p[k]]; }); wissen.alias = alias;
-  localStorage.setItem('sn-wissen', JSON.stringify(wissen));
+  SP.setItem('sn-wissen', JSON.stringify(wissen));
 }
 
 /* ------------------------------------------------------------ Fälle zählen, Knöpfe ableiten */

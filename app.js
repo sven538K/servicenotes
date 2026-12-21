@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.19.4';
+const APP_VERSION = '0.20.0';
 const CSV_AN = false;   // Geräteliste als CSV teilen: abgeschaltet, bis geklärt ist, ob das erlaubt ist
 
 /* ------------------------------------------------------------ Helfer */
@@ -64,9 +64,9 @@ function toast(msg) { document.querySelector('.toast')?.remove(); const t = docu
 /* ------------------------------------------------------------ Speicher */
 const DB = {
   db: null,
-  open() {
+  open(demo = IN_DEMO) {
     return new Promise((res, rej) => {
-      const r = indexedDB.open('servicenotes', 1);
+      const r = indexedDB.open(demo ? 'servicenotes-demo' : 'servicenotes', 1);
       r.onupgradeneeded = () => { const d = r.result; d.createObjectStore('cases', { keyPath: 'id' }); d.createObjectStore('photos', { keyPath: 'id' }); };
       r.onsuccess = () => { this.db = r.result; res(); };
       r.onerror = () => rej(r.error);
@@ -90,6 +90,37 @@ const DB = {
   put(s, v) { return this.tx(s, 'readwrite', o => o.put(v)); },
   del(s, id) { return this.tx(s, 'readwrite', o => o.delete(id)); }
 };
+
+/* ------------------------------------------------------------ Demo
+   Eigene Datei (format "servicenotes-demo") mit Checklisten und ausgedachten Einsätzen. Sie landet nur im Demo-Speicher.
+   Zurück geht es mit der echten Checklisten-Datei oder „Demo beenden“, dann ist alles Eigene wieder da. */
+async function demoLeeren(D) {
+  Object.keys(localStorage).filter(k => k.startsWith(DEMO_VOR)).forEach(k => localStorage.removeItem(k));
+  for (const s of ['cases', 'photos']) await D.tx(s, 'readwrite', o => o.clear());
+}
+async function demoLaden(j) {
+  if (!j.checklist?.fallback?.steps || !/^\d{4}-\d\d-\d\d$/.test(j.stand)) throw new Error('Die Demo-Datei ist beschädigt.');
+  pruefDaten(j);
+  if (!await modal(L`<h2>Demo laden?</h2><div>Du bekommst ausgedachte Einsätze zum Ansehen und Ausprobieren.</div><div class="small muted">Deine eigenen Daten bleiben gespeichert, sind in der Demo aber nicht zu sehen. Für echte Einsätze lädst du wieder deine Checklisten-Datei.</div>
+    <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok">Demo laden</button></div>`)) return;
+  // Alle Tage so verschieben, dass „heute“ in der Datei wirklich heute ist
+  const tage = Math.round((Date.parse(today()) - Date.parse(j.stand)) / 864e5), tag = s => /^\d{4}-\d\d-\d\d$/.test(s) ? addDays(s, tage) : s;
+  const um = x => typeof x === 'string' ? tag(x) : typeof x === 'number' ? (x > 1e12 ? x + tage * 864e5 : x) : Array.isArray(x) ? x.map(um) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [tag(k), um(v)])) : x;
+  const cl = { ...j.checklist, importedAt: Date.now() }, ohne = { ...cl, logo: undefined, en: undefined };
+  const cs = j.cases.map(c => { const n = um(c); return { ...n, woche: n.von ? monday(n.von) : '', checklist: clone(ohne) }; });
+  const ps = j.photos.map(p => ({ id: p.id, caseId: p.caseId, label: p.label, ts: um(p.ts), blob: new Blob([Uint8Array.from(atob(p.data), z => z.charCodeAt(0))], { type: 'image/jpeg' }) }));
+  const D = Object.create(DB); await D.open(true); await demoLeeren(D); await D.putAll(cs, ps);
+  Object.entries({ 'sn-checklist': cl, 'sn-settings': { ...j.settings, lang: LANG }, 'sn-kunden': um(j.kunden || []), 'sn-wissen': um(j.wissen || {}) }).forEach(([k, v]) => localStorage.setItem(demoKey(k), JSON.stringify(v)));
+  localStorage.setItem('sn-demo', '1'); location.reload();
+}
+// cl = echte Checklisten-Datei, die gerade geladen wurde (ohne: nur beenden)
+async function demoEnde(cl) {
+  if (!await modal(L`<h2>Demo beenden?</h2><div>Alles, was du in der Demo eingetragen hast, wird gelöscht. Danach siehst du wieder nur deine eigenen Daten.</div>
+    <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn pri" data-m="ok">Demo beenden</button></div>`)) return;
+  if (cl) localStorage.setItem('sn-checklist', JSON.stringify(cl));
+  clearTimeout(saveTimer); await demoLeeren(DB); localStorage.removeItem('sn-demo'); location.reload();
+}
+const demoHinweis = () => !IN_DEMO ? '' : L`<div class="card row wrap-r warnbox demo">${ICON.warn}<div class="grow"><b>Das ist die Demo-Version</b><div class="small">Alle Einsätze sind ausgedacht. Für echte Einsätze lade wieder deine Checklisten-Datei.</div></div><label class="btn warn">Checklisten-Datei laden<input type="file" accept=".json,application/json" data-checklist hidden></label></div>`;
 
 /* ------------------------------------------------------------ Checklisten
    Eingebaut ist nur eine neutrale DEMO. Die echten Checklisten importiert der Techniker als Datei
@@ -117,7 +148,7 @@ const DEMO_CHECKLIST = {
   ] },
   ce: { description: ['Calibration out of tolerance', 'Device not working'], cause: ['Hardware defect', 'Cause unclear'], solution: ['Device to be sent for repair', 'Customer informed'] }
 };
-function loadChecklist() { try { const j = JSON.parse(localStorage.getItem('sn-checklist') || 'null'); return j && j.format === 'servicenotes-checklisten' ? j : DEMO_CHECKLIST; } catch { return DEMO_CHECKLIST; } }
+function loadChecklist() { try { const j = JSON.parse(SP.getItem('sn-checklist') || 'null'); return j && j.format === 'servicenotes-checklisten' ? j : DEMO_CHECKLIST; } catch { return DEMO_CHECKLIST; } }
 let CHECKLIST = loadChecklist(); woerter(CHECKLIST.en);
 
 // geraete: arbeitet mit Gerätefamilien und eigener Checkliste je Typ
@@ -161,7 +192,7 @@ const ohnePunkt = t => t.replace(/[.\s]+$/, '');
 let cases = [];
 const photoURL = new Map(), photoMeta = new Map();
 const ui = { view: 'home', tab: 'home', prefill: null, caseId: null, devId: null, search: '', filter: 'alle', group: 'typ', ctab: 'dev', dtab: 'check', rtab: 'bericht', ce: 'desc', kunde: '', selecting: false, selected: new Set() };
-const settings = JSON.parse(localStorage.getItem('sn-settings') || '{"name":"","firma":""}');
+const settings = JSON.parse(SP.getItem('sn-settings') || '{"name":"","firma":""}');
 const cur = () => cases.find(c => c.id === ui.caseId);
 const curDev = () => cur()?.devices.find(d => d.id === ui.devId);
 
@@ -184,8 +215,8 @@ const saveReise = () => save(cur(), true, 'reiseAt');
 // Stand eines Einsatzes: Reisezeiten haben einen eigenen Zeitstempel, damit sie die Dokument-ID des Berichts nicht ändern
 const stand = c => Math.max(c?.updatedAt || 0, c?.reiseAt || 0);
 const BK_FORMAT = 'servicenotes-sicherung', BK_VERSION = 3, BK_REMIND_MS = 24 * 3600e3;
-let bk = (() => { try { return JSON.parse(localStorage.getItem('sn-backup') || '{}') || {}; } catch { return {}; } })();
-const saveBk = () => localStorage.setItem('sn-backup', JSON.stringify(bk));
+let bk = (() => { try { return JSON.parse(SP.getItem('sn-backup') || '{}') || {}; } catch { return {}; } })();
+const saveBk = () => SP.setItem('sn-backup', JSON.stringify(bk));
 function markDirty() { if (!bk.dirtySince) { bk.dirtySince = Date.now(); saveBk(); } }
 const bkDue = () => !!bk.dirtySince && Date.now() - bk.dirtySince > BK_REMIND_MS;
 const fmtMB = n => n < 1e6 ? L`${Math.max(1, Math.round(n / 1e3))} KB` : L`${komma((n / 1e6).toFixed(1))} MB`;
@@ -196,10 +227,11 @@ function photoRefs(o, out = new Set()) {
 }
 const ANDROID = /Android/i.test(navigator.userAgent), hier = () => ANDROID ? LANG === 'de' ? 'Gerät' : 'device' : /iPhone/.test(navigator.userAgent) ? 'iPhone' : 'iPad';
 function bkBanner() {
-  if (!bkDue()) return '';
+  if (IN_DEMO || !bkDue()) return '';
   return L`<div class="card row warnbox">${ICON.warn}<div class="grow"><b>Datensicherung fällig</b><div class="small">${bk.at ? L`Zuletzt ${fmtDT(bk.at)}. Neuere Änderungen liegen nur auf diesem ${hier()}.` : L`Noch nie gesichert. Alles liegt nur auf diesem ${hier()}.`}</div></div><button class="btn warn" data-act="backup">Jetzt sichern</button></div>`;
 }
 function bkCard() {
+  if (IN_DEMO) return L`<div class="card stack"><div class="lbl">Demo</div><div class="small">Alle Einsätze sind ausgedacht. Für echte Einsätze lade wieder deine Checklisten-Datei. Deine eigenen Daten sind dann wieder da.</div><button class="btn sec" data-act="demoEnde">Demo beenden</button></div>`;
   const st = bk.dirtySince ? L`<span class="badge b-rep">Änderungen nicht gesichert</span>` : bk.at ? L`<span class="badge b-ok">✓ alles gesichert</span>` : '';
   return L`<div class="card stack"><div class="row"><div class="lbl grow" style="margin:0">Datensicherung</div>${st}</div>
     <div class="small">${bk.at ? L`Letzte Sicherung: <b>${fmtDT(bk.at)}</b> · ${nOf(bk.cases, 'Einsatz', 'Einsätze')}, ${nOf(bk.photos, 'Foto', 'Fotos')}` : 'Noch keine Sicherung gemacht.'}</div>
@@ -211,7 +243,7 @@ async function buildBackup() {
   const at = Date.now(), list = clone(cases), ids = new Set(list.map(c => c.id));
   const photos = (await DB.all('photos')).filter(p => ids.has(p.caseId) || p.caseId === 'wissen'); const have = new Set(photos.map(p => p.id));
   const missing = [...photoRefs(list), ...photoRefs(wissen)].filter(id => !have.has(id)).length;
-  let intervals = {}; try { intervals = JSON.parse(localStorage.getItem('sn-intervals') || '{}'); } catch { }
+  let intervals = {}; try { intervals = JSON.parse(SP.getItem('sn-intervals') || '{}'); } catch { }
   const zip = new JSZip();
   zip.file('sicherung.json', JSON.stringify({ format: BK_FORMAT, version: BK_VERSION, app: APP_VERSION, at, cases: list,
     photos: photos.map(({ id, ts, label, caseId }) => ({ id, ts, label, caseId })), settings, intervals, kunden: eigene, wissen, checklist: CHECKLIST.demo ? null : CHECKLIST }), { compression: 'DEFLATE' });
@@ -225,9 +257,14 @@ async function readBackup(file) {
   const j = JSON.parse(await f.async('string'));
   if (j.format !== BK_FORMAT || !Array.isArray(j.cases) || !Array.isArray(j.photos)) throw new Error('Das ist keine ServiceNotes-Sicherung.');
   if (j.version > BK_VERSION) throw new Error('Die Sicherung stammt aus einer neueren App-Version. Bitte erst die App aktualisieren.');
-  const okId = x => typeof x === 'string' && /^[\w-]+$/.test(x);
-  if (!j.cases.every(c => okId(c.id) && (c.v !== 2 || (ARTEN[c.art] && Array.isArray(c.devices) && c.devices.every(d => okId(d.id))))) || !j.photos.every(p => okId(p.id)) || ![...photoRefs(j.cases), ...photoRefs(j.wissen || {})].every(okId) || !WIS_LISTEN.every(k => (j.wissen?.[k] || []).every(x => okId(x?.id)))) throw new Error('Die Sicherung enthält ungültige Daten.');
+  pruefDaten(j);
   return { zip, j };
+}
+// Einsätze, Fotos und Wissen aus einer Datei: nur saubere Kennungen und bekannte Einsatzarten
+function pruefDaten(j) {
+  const okId = x => typeof x === 'string' && /^[\w-]+$/.test(x);
+  if (!Array.isArray(j.cases) || !Array.isArray(j.photos)) throw new Error('Die Sicherung enthält ungültige Daten.');
+  if (!j.cases.every(c => okId(c.id) && (c.v !== 2 || (ARTEN[c.art] && Array.isArray(c.devices) && c.devices.every(d => okId(d.id))))) || !j.photos.every(p => okId(p.id)) || ![...photoRefs(j.cases), ...photoRefs(j.wissen || {})].every(okId) || !WIS_LISTEN.every(k => (j.wissen?.[k] || []).every(x => okId(x?.id)))) throw new Error('Die Sicherung enthält ungültige Daten.');
 }
 // Was passiert beim Einspielen? Es gewinnt immer der neuere Stand, gelöscht wird nie etwas.
 function planRestore(j) {
@@ -257,10 +294,10 @@ async function applyRestore({ zip, j }, plan) {
   wissenEinspielen(plan.wissen, j.wissen);
   // Einstellungen nur ergänzen, nichts auf diesem Gerät überschreiben
   ['name', 'firma'].forEach(k => { if (!settings[k] && j.settings?.[k]) settings[k] = String(j.settings[k]); });
-  localStorage.setItem('sn-settings', JSON.stringify(settings));
-  let iv = {}; try { iv = JSON.parse(localStorage.getItem('sn-intervals') || '{}'); } catch { }
-  localStorage.setItem('sn-intervals', JSON.stringify({ ...(j.intervals || {}), ...iv }));
-  if (CHECKLIST.demo && j.checklist?.format === 'servicenotes-checklisten' && j.checklist.fallback?.steps) { CHECKLIST = j.checklist; woerter(CHECKLIST.en); localStorage.setItem('sn-checklist', JSON.stringify(CHECKLIST)); }
+  SP.setItem('sn-settings', JSON.stringify(settings));
+  let iv = {}; try { iv = JSON.parse(SP.getItem('sn-intervals') || '{}'); } catch { }
+  SP.setItem('sn-intervals', JSON.stringify({ ...(j.intervals || {}), ...iv }));
+  if (CHECKLIST.demo && j.checklist?.format === 'servicenotes-checklisten' && j.checklist.fallback?.steps) { CHECKLIST = j.checklist; woerter(CHECKLIST.en); SP.setItem('sn-checklist', JSON.stringify(CHECKLIST)); }
   if (wasEmpty) { bk = { at: j.at, cases: j.cases.length, photos: j.photos.length }; saveBk(); } else if (put.length || plan.kunden.length || plan.wissen.n) markDirty();
   return missing;
 }
@@ -525,11 +562,11 @@ function kontaktFelder(k, x = {}) {
   return L`<div class="kt" data-kt="${k}">${f('name', 'Name', x.name)}<div class="field mehrtel">Telefon<div class="row"><input class="inp grow" id="nc-${k}-tel" name="${k}_tel" type="tel" value="${esc(x.tel || '')}" autocomplete="off" aria-label="Telefon"><button type="button" class="btn sec eck" data-act="telDazu" data-k="${k}" aria-label="Weitere Nummer">+</button></div></div>${(x.mehr || []).map(v => mehrTel(k, v)).join('')}${f('mail', 'E-Mail', x.mail, 'type="email" inputmode="email" autocapitalize="none" autocorrect="off" spellcheck="false"')}</div>`;
 }
 const ivKey = (kunde, art) => (kunde || '').toLowerCase() + (art === 'w' ? tr('|wartung') : '');   // Wartung hat eigene Intervalle
-function loadIntervals(kunde, art) { let all = {}; try { all = JSON.parse(localStorage.getItem('sn-intervals') || '{}'); } catch { } return clone(all[ivKey(kunde, art)] || { def: CHECKLIST.interval || 12, byFam: {} }); }
+function loadIntervals(kunde, art) { let all = {}; try { all = JSON.parse(SP.getItem('sn-intervals') || '{}'); } catch { } return clone(all[ivKey(kunde, art)] || { def: CHECKLIST.interval || 12, byFam: {} }); }
 // Merkt sich pro Kunde nur das geänderte Gerät, damit parallele Einsätze sich nichts überschreiben
 function saveIntervals(c, d) {
-  if (!c.kunde) return; let all = {}; try { all = JSON.parse(localStorage.getItem('sn-intervals') || '{}'); } catch { }
-  const k = ivKey(c.kunde, c.art), alt = all[k] || c.intervals; all[k] = { ...alt, bySn: { ...alt.bySn, [d.sn]: d.interval } }; localStorage.setItem('sn-intervals', JSON.stringify(all));
+  if (!c.kunde) return; let all = {}; try { all = JSON.parse(SP.getItem('sn-intervals') || '{}'); } catch { }
+  const k = ivKey(c.kunde, c.art), alt = all[k] || c.intervals; all[k] = { ...alt, bySn: { ...alt.bySn, [d.sn]: d.interval } }; SP.setItem('sn-intervals', JSON.stringify(all));
 }
 const famInterval = (c, fam) => c.intervals?.byFam?.[fam] ?? c.intervals?.def ?? 12;
 const intervalFor = (c, d) => d.interval ?? c.intervals?.bySn?.[d.sn] ?? famInterval(c, d.fam);
@@ -644,7 +681,7 @@ const tabs = (act, list, on) => L`<nav class="tabs">${list.map(([k, n]) => L`<bu
 const pg = (key, items, cls = '', show = '') => L`<div class="pg ${cls}" data-pg="${key}" data-show="${show}">${items}</div>`;
 // Firmenlogo (optional) steckt in der privaten Checklisten-Datei, nie im öffentlichen Code. Nur Anzeige in der App, nicht im Bericht.
 const logo = () => /^data:image\/(png|jpeg);base64,[\w+/=]+$/.test(CHECKLIST.logo || '') ? L`<img src="${CHECKLIST.logo}" alt="${esc(CHECKLIST.name)}">` : '';
-const netz = () => L`<div class="net ${navigator.onLine ? 'on' : ''}"><i></i><span>${navigator.onLine ? 'Online' : 'Offline'}</span></div>`;
+const netz = () => IN_DEMO ? '<div class="net"><b class="badge demo-b">DEMO</b></div>' : L`<div class="net ${navigator.onLine ? 'on' : ''}"><i></i><span>${navigator.onLine ? 'Online' : 'Offline'}</span></div>`;
 const shell = html => topbar('ServiceNotes') + L`<div class="shell"><nav class="side">${Object.entries(TABS).map(([k, [n, i]]) => L`<button class="${ui.tab === k ? 'on' : ''}${MEHR.includes(k) ? ' neb' : ''}${TRENN.includes(k) ? ' trenn' : ''}" data-act="go" data-view="${k}">${ICON[i]}<span>${n}</span></button>`).join('')}<button class="mehr ${MEHR.includes(ui.tab) ? 'on' : ''}" data-act="mehr">${ICON.mehr}<span>Mehr</span></button><div class="ver">v${APP_VERSION}</div></nav><main class="wrap">${html}</main></div>`;
 const V = {};
 
@@ -668,7 +705,7 @@ V.home = () => {
   plan.forEach(c => { const w = c.woche && c.woche < now ? now : c.woche; const k = !w ? 'Ohne Termin' : terminEnde(c) < today() ? 'Termin vorbei, noch nicht gestartet' : (w === now ? tr('Diese Woche · ') : w === addDays(now, 7) ? tr('Nächste Woche · ') : '') + kwLabel(w); groups.set(k, [...(groups.get(k) || []), c]); });
   return shell(L`<div class="row"><div class="grow"><h1>Übersicht</h1><div class="small muted">Heute ${fmtD(Date.now())} · ${kwName(now)}</div></div><button class="btn pri" data-act="newCase">+ Neuer Einsatz</button></div>
     ${CHECKLIST.demo ? L`<div class="lockinfo warnbox">${ICON.warn}<span>Es ist nur die <b>Demo-Checkliste</b> aktiv. Importiere deine Checklisten-Datei in den Einstellungen.</span></div>` : ''}
-    ${bkBanner()}${pruefBanner()}
+    ${demoHinweis()}${bkBanner()}${pruefBanner()}
     ${run.length || plan.length || old.length ? pg('home', (run.length ? secHead('In Bearbeitung') + run.map(caseCard).join('') : '')
       + [...groups].map(([k, l]) => secHead(esc(k), k.startsWith('Termin') ? 'late' : '') + l.map(caseCard).join('')).join('') + old.map(caseCard).join('') + (run.length || plan.length ? L`<div class="small muted tipp">Zum Löschen oder Zurücksetzen lange auf einen Einsatz drücken.</div>` : ''), 'cols')
     : leer('plan', 'Nichts geplant')}`);
@@ -746,8 +783,8 @@ V.reise = () => {
 
 // Kunden ergeben sich aus den Einsätzen. Der neueste Einsatz mit Angaben zählt.
 // Dazu kommen Kunden, die Sven ohne Einsatz angelegt oder bearbeitet hat (localStorage, stecken mit in der Sicherung)
-let eigene = (() => { try { const l = JSON.parse(localStorage.getItem('sn-kunden') || '[]'); return Array.isArray(l) ? l : []; } catch { return []; } })();
-const saveEigene = () => { localStorage.setItem('sn-kunden', JSON.stringify(eigene)); markDirty(); };
+let eigene = (() => { try { const l = JSON.parse(SP.getItem('sn-kunden') || '[]'); return Array.isArray(l) ? l : []; } catch { return []; } })();
+const saveEigene = () => { SP.setItem('sn-kunden', JSON.stringify(eigene)); markDirty(); };
 const ortLand = k => [k.adr?.ort, k.land].filter(Boolean).join(', ');
 function kundenListe() {
   // Gleicher Name, anderer Ort oder anderes Land = eigener Kunde. Fehlt eine Angabe, gehört der Einsatz nur dazu, wenn es genau einen passenden Kunden gibt
@@ -1404,7 +1441,8 @@ const ACT = {
   // Fertige frühere Tage bleiben kurz; erst beim Nachtragen klappen alle Felder auf
   zAuf(ds) { ui.zAuf = ds.d; render(); },
   updateSuchen() { updateSuchen(); },
-  sprache(ds) { LANG = settings.lang = ds.k; localStorage.setItem('sn-settings', JSON.stringify(settings)); document.documentElement.lang = LANG; render(); },
+  demoEnde() { return demoEnde(); },
+  sprache(ds) { LANG = settings.lang = ds.k; SP.setItem('sn-settings', JSON.stringify(settings)); document.documentElement.lang = LANG; render(); },
   repSprache(ds) { cur().repLang = ds.k; save(); render(); },
   neuStarten() { neuStarten(); },
   async evEdit(ds) {
@@ -1663,7 +1701,7 @@ const ACT = {
 /* ------------------------------------------------------------ Eingaben */
 function setBind(path, value, el) {
   const [root, ...rest] = path.split('.');
-  if (root === 'set') { settings[rest[0]] = value; localStorage.setItem('sn-settings', JSON.stringify(settings)); return; }
+  if (root === 'set') { settings[rest[0]] = value; SP.setItem('sn-settings', JSON.stringify(settings)); return; }
   if (root === 'search') { ui.search = value; const pos = el.selectionStart; render(); const i = document.querySelector('[data-bind=search]'); i.focus(); i.setSelectionRange(pos, pos); return; }
   if (root === 'edit') { ui.edit.o[rest[0]] = value; ui.edit.dirty = true; editBar(); return; }
   let obj = root === 'ce' ? (curDev().ce = curDev().ce || {}) : ctxObj(root);
@@ -1779,9 +1817,12 @@ document.addEventListener('change', async e => {
   }
   if (el.dataset.checklist !== undefined && el.files?.[0]) {
     try {
-      const j = JSON.parse(await el.files[0].text());
+      const datei = el.files[0]; el.value = '';   // sonst löst dieselbe Datei nach „Abbrechen“ nichts mehr aus
+      const j = JSON.parse(await datei.text());
+      if (j.format === 'servicenotes-demo') return await demoLaden(j);
       if (j.format !== 'servicenotes-checklisten' || !j.fallback?.steps) throw new Error('Das ist keine ServiceNotes-Checklisten-Datei.');
-      j.importedAt = Date.now(); localStorage.setItem('sn-checklist', JSON.stringify(j)); CHECKLIST = j; woerter(j.en); render();
+      j.importedAt = Date.now(); if (IN_DEMO) return await demoEnde(j);
+      SP.setItem('sn-checklist', JSON.stringify(j)); CHECKLIST = j; woerter(j.en); render();
       toast(L`Checklisten „${j.name}“ importiert. Gilt für neue Einsätze.`);
     } catch (err) { alert(tr('Checklisten-Import fehlgeschlagen: ') + tr(err.message)); }
   }
@@ -2148,7 +2189,7 @@ async function updateSuchen() {
     if (!bk.at && !bk.dirtySince && cases.length) { bk.dirtySince = Math.min(...cases.map(c => c.createdAt || Date.now())); saveBk(); } if (navigator.storage?.persist) navigator.storage.persist(); }
   catch (e) { $('#app').innerHTML = L`<div class="boot">Speicher nicht verfügbar: ${esc(e.message)}<br>Bitte nicht im privaten Modus öffnen.</div>`; return; }
   render();
-  const net = () => { const n = document.querySelector('.top .net'); if (n) { n.classList.toggle('on', navigator.onLine); n.querySelector('span').textContent = navigator.onLine ? 'Online' : 'Offline'; } };
+  const net = () => { const n = document.querySelector('.top .net'); if (n && !IN_DEMO) { n.classList.toggle('on', navigator.onLine); n.querySelector('span').textContent = navigator.onLine ? 'Online' : 'Offline'; } };
   window.addEventListener('online', net); window.addEventListener('offline', net);
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const hatteAlte = !!navigator.serviceWorker.controller;

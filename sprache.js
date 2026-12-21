@@ -2,12 +2,17 @@
    L`…` übersetzt die Textstücke einer Vorlage (zwischen den Tags, dazu placeholder/aria-label/title/alt), tr() einen fertigen Text.
    Platzhalter im Wörterbuch: {0}, {1} … in der Reihenfolge der deutschen Vorlage. Ohne Eintrag bleibt der Text deutsch. */
 'use strict';
+// Die Demo hat einen eigenen Speicher (Schlüssel mit Vorsilbe, eigene Datenbank): Echte Einsätze werden davon nie berührt.
+// Alle Dateien nehmen SP statt localStorage. Nur demoLaden() und demoEnde() in app.js greifen auf beide Seiten zu
+const DEMO_VOR = 'demo:', demoKey = k => DEMO_VOR + k;
+const IN_DEMO = (() => { try { return localStorage.getItem('sn-demo') === '1'; } catch { return false; } })();
+const SP = { getItem: k => localStorage.getItem(IN_DEMO ? demoKey(k) : k), setItem: (k, v) => localStorage.setItem(IN_DEMO ? demoKey(k) : k, v) };
 const SPRACHEN = { de: 'Deutsch', en: 'English' };
 // Gewählte Sprache aus den Einstellungen. Beim allerersten Start die des Geräts; wer die App schon vor der Umschaltung hatte, bleibt bei Deutsch
 let LANG = (() => {
   try {
-    const s = JSON.parse(localStorage.getItem('sn-settings') || '{"name":"","firma":""}');
-    if (!SPRACHEN[s.lang]) { s.lang = localStorage.getItem('sn-settings') || localStorage.getItem('sn-checklist') || /^de/i.test(navigator.language) ? 'de' : 'en'; localStorage.setItem('sn-settings', JSON.stringify(s)); }
+    const s = JSON.parse(SP.getItem('sn-settings') || '{"name":"","firma":""}');
+    if (!SPRACHEN[s.lang]) { s.lang = SP.getItem('sn-settings') || SP.getItem('sn-checklist') || /^de/i.test(navigator.language) ? 'de' : 'en'; SP.setItem('sn-settings', JSON.stringify(s)); }
     return s.lang;
   } catch { return 'de'; }
 })();
