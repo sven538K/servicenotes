@@ -295,6 +295,7 @@ woerter({
   "abgeschlossen": "completed",
   ". Mit dem Löschen sind Bericht, Fotos und Nachweise weg. Für echte Einsätze besser archivieren.": ". Deleting it removes the report, photos and records. For real jobs, archive instead.",
   "Einsatz löschen?": "Delete job?",
+  "Der Kunde bleibt.": "The customer is kept.",
   "Wird mit allen Fotos endgültig von diesem {0} gelöscht.": "Will be permanently deleted from this {0} with all photos.",
   "geladen": "loaded",
   "Die Datei": "The app no longer needs the file",

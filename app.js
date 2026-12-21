@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.19.3';
+const APP_VERSION = '0.19.4';
 const CSV_AN = false;   // Geräteliste als CSV teilen: abgeschaltet, bis geklärt ist, ob das erlaubt ist
 
 /* ------------------------------------------------------------ Helfer */
@@ -765,6 +765,12 @@ function kundenListe() {
     KONTAKTE.forEach(([k]) => { const c = first(c => c.eigen || hatKontakt(kontaktOf(c, k))); if (c) o[k] = kontaktOf(c, k); });
     return o;
   }).sort((a, b) => a.kunde.localeCompare(b.kunde, 'de') || ortLand(a).localeCompare(ortLand(b), 'de'));
+}
+// Vor dem Löschen des letzten Einsatzes: Der Kunde bleibt mit Adresse und Ansprechpartnern stehen, bis er selbst gelöscht wird
+function kundeBehalten(c) {
+  const k = kundenListe().find(k => k.list.includes(c)); if (!k || k.list.length > 1) return;
+  eigene = [...eigene.filter(e => !k.eig.includes(e)), structuredClone({ id: k.eig[0]?.id || uid(), eigen: true, createdAt: Date.now(), kunde: k.kunde, adr: k.adr || { str: '', plz: '', ort: '' }, land: k.land, ...Object.fromEntries(KONTAKTE.map(([n]) => [n, k[n] || { name: '', tel: '' }])) })];
+  saveEigene();
 }
 function kundeFelder(k) {
   const a = k.adr || {}, f = (id, label, v, attr = '') => L`<label class="field">${label}<input class="inp" name="${id}" value="${esc(v || '')}" autocomplete="off" ${attr}></label>`;
@@ -1626,11 +1632,11 @@ const ACT = {
   async delCase(ds) {
     const c = cases.find(x => x.id === ds.id); if (!c) return; const fertig = !!c.closed?.at;
     const r = await modal(L`<h2>Einsatz löschen?</h2><div><b>${esc(c.kunde || c.parent || 'Kunde noch offen')}</b> · ${[ARTEN[c.art].name, c.von && terminTxt(c), c.parent, c.devices.length && nOf(c.devices.length, 'Gerät', 'Geräte')].filter(Boolean).map(esc).join(' · ')}</div>
-      ${fertig ? '<div class="lockinfo warnbox">' + ICON.warn + L`<span>Der Einsatz ist <b>abgeschlossen</b>. Mit dem Löschen sind Bericht, Fotos und Nachweise weg. Für echte Einsätze besser archivieren.</span></div>` : ''}<div class="small muted">Wird mit allen Fotos endgültig von diesem ${hier()} gelöscht.</div>
+      ${fertig ? '<div class="lockinfo warnbox">' + ICON.warn + L`<span>Der Einsatz ist <b>abgeschlossen</b>. Mit dem Löschen sind Bericht, Fotos und Nachweise weg. Für echte Einsätze besser archivieren.</span></div>` : ''}<div class="small muted">Wird mit allen Fotos endgültig von diesem ${hier()} gelöscht.${c.kunde ? ' Der Kunde bleibt.' : ''}</div>
       <div class="grid2"><button class="btn sec" data-m="cancel">Abbrechen</button><button class="btn bad" data-m="ok">Endgültig löschen</button></div>`);
     if (!r) return;
     for (const p of await DB.all('photos')) if (p.caseId === c.id) await DB.del('photos', p.id);
-    await DB.del('cases', c.id); cases = cases.filter(x => x.id !== c.id); go(ui.tab);
+    kundeBehalten(c); await DB.del('cases', c.id); cases = cases.filter(x => x.id !== c.id); go(ui.tab);
   }
 };
 

@@ -1,5 +1,5 @@
 // ServiceNotes – Offline-Cache. Bei jedem Update VERSION erhöhen.
-const VERSION = 'sn-v0.19.3';
+const VERSION = 'sn-v0.19.4';
 const FILES = [
   './', 'index.html', 'style.css', 'sprache.js', 'en.js', 'app.js', 'katalog.js', 'symbole.js', 'wissen.js', 'pmi.js', 'manifest.webmanifest',
   'lib/pdf-lib.min.js', 'lib/jszip.min.js',
