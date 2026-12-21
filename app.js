@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal auf dem Gerät (IndexedDB + localStorage). Kein Server, keine Cloud.
    Checklisten werden als eigene Datei importiert und liegen nur auf dem Gerät. */
 'use strict';
-const APP_VERSION = '0.19.2';
+const APP_VERSION = '0.19.3';
 const CSV_AN = false;   // Geräteliste als CSV teilen: abgeschaltet, bis geklärt ist, ob das erlaubt ist
 
 /* ------------------------------------------------------------ Helfer */
@@ -833,7 +833,9 @@ function kundenWahl() {
 // Gerätetyp beim Anlegen von Hand: Vorschläge aus der Checklisten-Datei (`typen`) und allen Einsätzen. Leerzeichen und Striche sind beim Suchen egal
 const typKurz = s => String(s || '').toUpperCase().replace(/[\s-]+/g, '');
 // Schreibweise wie in der Checklisten-Datei (z. B. mit kleinem e am Ende), alles andere groß
-const typText = s => { const k = typKurz(s); return (k && (Array.isArray(CHECKLIST.typen) ? CHECKLIST.typen : []).find(t => typKurz(t) === k)) || gross(s); };
+// Schreibweisen berichtigen, z. B. aus CE: `namen` in der Checklisten-Datei = [Gerätename enthält, suchen, ersetzen]
+const typName = s => (Array.isArray(CHECKLIST.namen) ? CHECKLIST.namen : []).reduce((t, [art, von, zu]) => t.toUpperCase().includes(art) ? t.replace(von, zu).replace(/\s+/g, ' ').trim() : t, String(s || ''));
+const typText = s => { s = typName(s); const k = typKurz(s); return (k && (Array.isArray(CHECKLIST.typen) ? CHECKLIST.typen : []).find(t => typKurz(t) === k)) || gross(s); };
 // Das Feld zeigt Großbuchstaben, außer der Typ steht schon genau so in der Datei
 const typFeld = i => { i.style.textTransform = i.value && typText(i.value) === i.value ? 'none' : ''; };
 function typListe() {
@@ -1132,7 +1134,7 @@ V.done = () => {
       ${c.art === 'pmi' ? '' : L`<div class="field">Sprache des Berichts<div class="yn">${Object.entries(SPRACHEN).map(([k, n]) => `<button class="btn ${k === repLang(c) ? 'ok' : 'sec'}" data-act="repSprache" data-k="${k}" aria-pressed="${k === repLang(c)}">${n}</button>`).join('')}</div></div>`}</div>
     ${c.art === 'pmi' ? '' : ueCard(c)}
     ${bk.dirtySince ? L`<div class="card stack late-o"><h2>Einsatz sichern</h2><div class="small muted">Dieser Stand liegt bisher nur auf dem ${hier()}. Am besten jetzt gleich sichern.</div><button class="btn sec" data-act="backup">Alles sichern (eine Datei)</button></div>` : ''}</div>
-    <div class="card stack"><h2>${mitFlow || !CSV_AN ? 'CE-Übertragung' : 'Geräteliste'}</h2>
+    <div class="card stack"><h2>${tr(mitFlow ? 'CE-Übertragung' : CSV_AN ? 'Geräteliste' : 'Eintrag in CE')}</h2>
       ${Object.entries(byFlow).map(([f, list]) => L`<div class="row"><b class="grow mono">${esc(f)}</b><span class="badge ${f.includes('failed') || f.includes('defective') ? 'b-def' : 'b-ok'}">${nOf(list.length, 'Gerät', 'Geräte')}</span></div>`).join('')}
       <div class="small muted">${mitFlow ? L`Die Geräte jagst du über den passenden Flow.${fails.length ? ' Die Texte zum Abtippen stehen unter „CE-Texte“.' : ''}` : L`Für ${ARTEN[c.art].name} gibt es keinen Flow. Das trägst du selbst in CE ein.`}</div>
       ${CSV_AN ? L`<button class="btn sec" data-act="csv">Liste als CSV (Excel) teilen</button>` : ''}</div></div>`,
@@ -1799,7 +1801,7 @@ async function importCE(file) {
     if (!sn) { const m = devTxt.match(SN_RE); if (m) sn = m[1]; }
     if (!sn) return;
     let typ = devTxt; if (typ.toUpperCase().endsWith(sn.toUpperCase())) typ = typ.slice(0, typ.length - sn.length).trim();
-    devices.push({ sn: sn.trim(), typ, child: iCase >= 0 ? r[iCase] || '' : '' });
+    devices.push({ sn: sn.trim(), typ: typName(typ), child: iCase >= 0 ? r[iCase] || '' : '' });
   });
   return { devices };
 }

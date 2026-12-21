@@ -131,6 +131,7 @@ woerter({
   "Weniger": "Less",
   "Entfernen": "Remove",
   "Teile verbaut": "Parts installed",
+  "Eintrag in CE": "Entry in CE",
   "Keine Teile": "No parts",
   "entscheidet Bestanden": "decides the result",
   "Hinweis (intern, nicht im Bericht):": "Hint (internal, not in the report):",
